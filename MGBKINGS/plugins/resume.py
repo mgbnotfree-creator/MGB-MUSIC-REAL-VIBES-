@@ -1,0 +1,58 @@
+# ==========================================================
+# Copyright (C) 2026 MGB NOT FREE CODER (@MGB_NOT_FREE)
+# Project : MGBKINGS
+# Group   : https://t.me/mgb_not_free_coder
+# Channel : https://t.me/MGB_SUPPROT_GROUP
+# GitHub  : https://github.com/mgbnotfree-creator/MGBMusic
+# All rights reserved.
+# ==========================================================
+
+import logging
+from pyrogram import filters, types
+from pyrogram.errors import ChatSendPlainForbidden, ChatWriteForbidden
+
+from MGBKINGS import tune, app, db, lang
+from MGBKINGS.helpers import buttons, can_manage_vc
+
+logger = logging.getLogger(__name__)
+
+
+@app.on_message(filters.command(["resume", "cresume"]) & filters.group & ~app.bl_users)
+@lang.language()
+@can_manage_vc
+async def _resume(_, m: types.Message):
+    try:
+        await m.delete()
+    except Exception:
+        pass
+    
+    # Check for channel play mode
+    is_channel = m.command[0].lower() == "cresume"
+    chat_id = m.chat.id
+    
+    if is_channel:
+        channel_id = await db.get_cmode(m.chat.id)
+        if channel_id is None:
+            return await m.reply_text("Channel play is not enabled. Use /channelplay to enable.")
+        chat_id = channel_id
+    
+    if not await db.get_call(chat_id):
+        try:
+            return await m.reply_text("Nothing is playing.")
+        except (ChatSendPlainForbidden, ChatWriteForbidden):
+            return
+
+    if await db.playing(chat_id):
+        try:
+            return await m.reply_text("Playback is already playing.")
+        except (ChatSendPlainForbidden, ChatWriteForbidden):
+            return
+
+    await tune.resume(chat_id)
+    try:
+        await m.reply_text(
+            f"Resumed by {m.from_user.mention}",
+            reply_markup=buttons.controls(chat_id),
+        )
+    except (ChatSendPlainForbidden, ChatWriteForbidden):
+        logger.warning("Cannot send text in media-only chat")

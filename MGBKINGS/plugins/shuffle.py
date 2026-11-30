@@ -1,0 +1,60 @@
+# ==========================================================
+# Copyright (C) 2026 MGB NOT FREE CODER (@MGB_NOT_FREE)
+# Project : MGBKINGS
+# Group   : https://t.me/mgb_not_free_coder
+# Channel : https://t.me/MGB_SUPPROT_GROUP
+# GitHub  : https://github.com/mgbnotfree-creator/MGBMusic
+# All rights reserved.
+# ==========================================================
+
+import random
+from pyrogram import filters, types
+
+from MGBKINGS import app, db, lang, queue
+from MGBKINGS.helpers import buttons, can_manage_vc
+
+
+@app.on_message(filters.command(["shuffle", "cshuffle"]) & filters.group & ~app.bl_users)
+@lang.language()
+@can_manage_vc
+async def _shuffle(_, m: types.Message):
+    try:
+        await m.delete()
+    except Exception:
+        pass
+    
+    # Check for channel play mode
+    is_channel = m.command[0].lower() == "cshuffle"
+    chat_id = m.chat.id
+    
+    if is_channel:
+        channel_id = await db.get_cmode(m.chat.id)
+        if channel_id is None:
+            return await m.reply_text("Channel play is not enabled. Use /channelplay to enable.")
+        chat_id = channel_id
+    
+    items = queue.get_all(chat_id)
+    
+    if not items or len(items) <= 1:
+        return await m.reply_text(
+            f"<blockquote><b>「 ˹ ᴍɢʙ ꭙ ᴋɪɴɢs ˼ 」</b>\n"
+            f"/{m.command[0].lower()}</blockquote>\n\n"
+            f"<blockquote>❌ need at least 2 queued songs to shuffle</blockquote>",
+            reply_markup=buttons.action_markup(m.chat.id),
+        )
+    
+    current = items[0] if items else None
+    remaining = items[1:] if len(items) > 1 else []
+    
+    if not remaining:
+        return await m.reply_text("No tracks to shuffle!")
+    
+    random.shuffle(remaining)
+    
+    queue.clear(chat_id)
+    if current:
+        queue.add(chat_id, current)
+    for item in remaining:
+        queue.add(chat_id, item)
+    
+    await m.reply_text(f"Queue shuffled! ({len(remaining)} tracks randomized)")
