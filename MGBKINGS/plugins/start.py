@@ -13,10 +13,8 @@
 import asyncio
 import html
 import itertools
-import json
 import os
 import random
-import re
 from typing import Optional
 
 import aiohttp
@@ -55,6 +53,10 @@ def _bot_token() -> str:
     return getattr(config, "BOT_TOKEN", None) or os.getenv("BOT_TOKEN", "")
 
 
+def _bot_username() -> str:
+    return getattr(app, "username", None) or "Yasmeen_api_bot"
+
+
 def get_random_start_img() -> str:
     raw = getattr(config, "START_IMG", None)
     if not raw:
@@ -69,32 +71,47 @@ def _stop_pulse(chat_id: int, message_id: int) -> None:
         task.cancel()
 
 
+def _resolve_button_url(b: dict) -> str:
+    if b.get("url"):
+        u = str(b["url"])
+        if u.startswith("tg://openmessage"):
+            return "https://t.me/MGB_NOT_FREE_1"
+        return u
+    cb = str(b.get("callback_data") or "").strip()
+    bot_uname = _bot_username()
+    if cb == "help" or cb.startswith("help_"):
+        return f"https://t.me/{bot_uname}?start=help"
+    if cb == "start":
+        return f"https://t.me/{bot_uname}?start=true"
+    return getattr(config, "SUPPORT_CHAT", None) or "https://t.me/BOT_TESTING_MGB"
+
+
 def _build_start_rows(shift: int) -> list[list[dict]]:
     support_url = getattr(config, "SUPPORT_CHAT", None) or "https://t.me/BOT_TESTING_MGB"
     channel_url = getattr(config, "SUPPORT_CHANNEL", None) or "https://t.me/MGB_SUPPROT_GROUP"
     owner_url = "https://t.me/MGB_NOT_FREE_1"
+    bot_uname = _bot_username()
 
     c0 = _STYLE_CYCLE[(0 + shift) % 3]
     c1 = _STYLE_CYCLE[(1 + shift) % 3]
     c2 = _STYLE_CYCLE[(2 + shift) % 3]
 
     return [
-        [{"text": "Add Me in your Group", "url": f"https://t.me/{app.username}?startgroup=true", "style": c0}],
-        [{"text": "Join Today", "url": channel_url, "style": c1}],
+        [{"text": "➕ Aᴅᴅ Mᴇ Tᴏ Yᴏᴜʀ Gʀᴏᴜᴘ", "url": f"https://t.me/{bot_uname}?startgroup=true", "style": c0}],
+        [{"text": "👑 Jᴏɪɴ Tᴏᴅᴀʏ", "url": channel_url, "style": c1}],
         [
-            {"text": "Updates", "url": channel_url, "style": c2},
-            {"text": "Support", "url": support_url, "style": c2},
+            {"text": "🚀 Uᴘᴅᴀᴛᴇs", "url": channel_url, "style": c2},
+            {"text": "💬 Sᴜᴘᴘᴏʀᴛ", "url": support_url, "style": c2},
         ],
         [
-            {"text": "Developer", "url": owner_url, "style": c0},
-            {"text": "Website", "url": "https://github.com/mgbnotfree-creator/MGBMusic", "style": c0},
+            {"text": "⚡ Dᴇᴠᴇʟᴏᴘᴇʀ", "url": owner_url, "style": c0},
+            {"text": "🌐 GɪᴛHᴜʙ", "url": "https://github.com/mgbnotfree-creator/MGBMusic", "style": c0},
         ],
-        [{"text": "Help & Commands", "callback_data": "help", "style": c1}],
+        [{"text": "📖 Hᴇʟᴘ & Cᴏᴍᴍᴀɴᴅs", "url": f"https://t.me/{bot_uname}?start=help", "style": c1}],
     ]
 
 
 def _markup_to_rows(markup, shift: int = 0) -> list[list[dict]]:
-    """Convert Pyrogram InlineKeyboardMarkup or list[list[dict]] into auto-colored button dicts."""
     if not markup:
         return []
     if isinstance(markup, list):
@@ -107,34 +124,27 @@ def _markup_to_rows(markup, shift: int = 0) -> list[list[dict]]:
         for btn in row:
             st = _STYLE_CYCLE[(idx + shift) % 3]
             idx += 1
-            item = {"text": str(getattr(btn, "text", "")), "style": st}
+            raw_item = {"text": str(getattr(btn, "text", "")), "style": st}
             if getattr(btn, "url", None):
-                u = str(btn.url)
-                if u.startswith("tg://openmessage"):
-                    u = "https://t.me/MGB_NOT_FREE_1"
-                item["url"] = u
+                raw_item["url"] = str(btn.url)
             elif getattr(btn, "callback_data", None):
-                item["callback_data"] = str(btn.callback_data)
-            r.append(item)
+                raw_item["callback_data"] = str(btn.callback_data)
+            r.append({"text": raw_item["text"], "url": _resolve_button_url(raw_item), "style": st})
         if r:
             rows.append(r)
     return rows
 
 
 def _rows_to_tg_html(rows: list[list[dict]]) -> str:
-    """Exact <tg-button-row><tg-button style='primary|success|danger'> HTML generator."""
+    """All buttons strictly use type="url"."""
     out = []
     for row in rows:
         btns = []
         for b in row:
             text = html.escape(str(b.get("text", "")))
             style = b.get("style") if b.get("style") in _STYLE_CYCLE else "primary"
-            if b.get("url"):
-                u = html.escape(str(b["url"]), quote=True)
-                btns.append(f'<tg-button type="url" style="{style}" url="{u}">{text}</tg-button>')
-            elif b.get("callback_data"):
-                cb = html.escape(str(b["callback_data"]), quote=True)
-                btns.append(f'<tg-button type="callback" style="{style}" data="{cb}">{text}</tg-button>')
+            u = html.escape(_resolve_button_url(b), quote=True)
+            btns.append(f'<tg-button type="url" style="{style}" url="{u}">{text}</tg-button>')
         if btns:
             out.append(f'<tg-button-row align="center">{"".join(btns)}</tg-button-row>')
     return "".join(out)
@@ -145,12 +155,11 @@ def _rows_to_botapi_kb(rows: list[list[dict]]) -> dict:
     for row in rows:
         r = []
         for b in row:
-            item = {"text": b["text"], "style": b.get("style", "primary")}
-            if b.get("url"):
-                item["url"] = b["url"]
-            elif b.get("callback_data"):
-                item["callback_data"] = b["callback_data"]
-            r.append(item)
+            r.append({
+                "text": b["text"],
+                "url": _resolve_button_url(b),
+                "style": b.get("style", "primary"),
+            })
         if r:
             kb.append(r)
     return {"inline_keyboard": kb}
@@ -179,10 +188,6 @@ async def _send_rich_message(
     cover_id: str = "player_cover",
     wrap_quote: bool = True,
 ) -> Optional[dict]:
-    """
-    1) Primary: Exact JSON sendRichMessage with <tg-button style="primary|success|danger">
-    2) Fallback: Bot API sendPhoto with colored inline_keyboard
-    """
     token = _bot_token()
     if not token:
         return None
@@ -198,7 +203,6 @@ async def _send_rich_message(
 
     timeout = aiohttp.ClientTimeout(total=20, connect=8)
     async with aiohttp.ClientSession(timeout=timeout) as session:
-        # 1) Primary: sendRichMessage (JSON — exact ArtistMusic format)
         try:
             async with session.post(
                 f"https://api.telegram.org/bot{token}/sendRichMessage",
@@ -208,11 +212,9 @@ async def _send_rich_message(
                 if result.get("ok"):
                     res = result["result"]
                     return {"message_id": res["message_id"], "is_rich": True}
-                logger.warning(f"sendRichMessage failed: {result.get('description')}")
         except Exception as e:
             logger.warning(f"sendRichMessage error: {e}")
 
-        # 2) Fallback: Bot API sendPhoto with colored inline_keyboard
         try:
             async with session.post(
                 f"https://api.telegram.org/bot{token}/sendPhoto",
@@ -569,3 +571,4 @@ async def _new_member(_, message: types.Message):
             if await db.is_chat(message.chat.id):
                 return
             await db.add_chat(message.chat.id)
+        
