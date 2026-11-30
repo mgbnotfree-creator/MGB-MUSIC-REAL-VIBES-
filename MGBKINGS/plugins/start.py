@@ -39,11 +39,10 @@ _INTRO_CHUNKS = [
 ]
 
 # ----------------------------------------------------------
-# 🎨 AUTO COLOUR CHANGE + WIDE HTML BUTTON ENGINE 🎨
+# 🎨 AUTO COLOUR SHIFT + WIDE HTML BUTTON ENGINE 🎨
 # ----------------------------------------------------------
 _STYLE_CYCLE = ("primary", "success", "danger")
 _COLOR_SHIFT = itertools.count(0)
-_PULSE_TASKS: dict[tuple[int, int], asyncio.Task] = {}
 
 
 def _bot_token() -> str:
@@ -60,12 +59,6 @@ def get_random_start_img() -> str:
         return "https://i.ibb.co/8nyBbj1G/uploaded-image.jpg"
     img_list = str(raw).split()
     return random.choice(img_list) if img_list else "https://i.ibb.co/8nyBbj1G/uploaded-image.jpg"
-
-
-def _stop_pulse(chat_id: int, message_id: int) -> None:
-    task = _PULSE_TASKS.pop((chat_id, message_id), None)
-    if task and not task.done():
-        task.cancel()
 
 
 def _to_url(url=None, callback_data=None) -> str:
@@ -111,9 +104,9 @@ async def _fast_text_intro(chat_id: int) -> None:
                         used_draft = False
                         break
                     used_draft = True
-                await asyncio.sleep(0.32)
+                await asyncio.sleep(0.30)
             if used_draft:
-                await asyncio.sleep(0.35)
+                await asyncio.sleep(0.30)
                 return
         except Exception:
             used_draft = False
@@ -147,7 +140,7 @@ async def _fast_text_intro(chat_id: int) -> None:
                         f"https://api.telegram.org/bot{token}/editMessageText",
                         json={"chat_id": chat_id, "message_id": msg_id, "text": chunk},
                     )
-                await asyncio.sleep(0.35)
+                await asyncio.sleep(0.30)
                 await session.post(
                     f"https://api.telegram.org/bot{token}/deleteMessage",
                     json={"chat_id": chat_id, "message_id": msg_id},
@@ -210,22 +203,7 @@ def _markup_to_rows(markup, shift: int = 0) -> list[list[dict]]:
     return rows
 
 
-def _shift_rows(rows: list[list[dict]], step: int = 1) -> list[list[dict]]:
-    out = []
-    for row in rows:
-        nr = []
-        for b in row:
-            nb = dict(b)
-            cur = nb.get("style", "primary")
-            if cur in _STYLE_CYCLE:
-                nb["style"] = _STYLE_CYCLE[(_STYLE_CYCLE.index(cur) + step) % 3]
-            nr.append(nb)
-        out.append(nr)
-    return out
-
-
 def _rows_to_tg_html(rows: list[list[dict]]) -> str:
-    """Required align='center' with wide labels so Telegram renders big colored HTML buttons."""
     out = []
     for row in rows:
         btns = []
@@ -239,92 +217,6 @@ def _rows_to_tg_html(rows: list[list[dict]]) -> str:
     return "".join(out)
 
 
-def _compose_rich_payload(photo_url: str, body_html: str, rows: list[list[dict]], cover_id: str) -> dict:
-    btn_html = _rows_to_tg_html(rows) if rows else ""
-    rich_body = f"{body_html}<br><br>{btn_html}" if btn_html else body_html
-    return {
-        "html": f'<img src="tg://photo?id={cover_id}"/><br>{rich_body}',
-        "media": [{"id": cover_id, "media": {"type": "photo", "media": photo_url}}],
-    }
-
-
-async def _edit_rich(
-    session: aiohttp.ClientSession,
-    token: str,
-    chat_id: int,
-    message_id: int,
-    rich_message: dict,
-) -> bool:
-    for method in ("editMessageRichMessage", "editRichMessage"):
-        try:
-            async with session.post(
-                f"https://api.telegram.org/bot{token}/{method}",
-                json={
-                    "chat_id": chat_id,
-                    "message_id": message_id,
-                    "rich_message": rich_message,
-                },
-            ) as resp:
-                res = await resp.json(content_type=None)
-                if res.get("ok"):
-                    return True
-                desc = str(res.get("description") or "")
-                if "message is not modified" in desc.lower():
-                    return True
-                if "not found" not in desc.lower():
-                    logger.warning(f"{method} failed: {desc}")
-        except Exception as e:
-            logger.warning(f"{method} error: {e}")
-    return False
-
-
-def _start_color_pulse(
-    chat_id: int,
-    message_id: int,
-    photo_url: str,
-    body_html: str,
-    rows: list[list[dict]],
-    *,
-    cover_id: str,
-    pulses: int = 12,
-    interval: float = 3.5,
-) -> None:
-    if not chat_id or not message_id or not rows:
-        return
-    _stop_pulse(chat_id, message_id)
-    token = _bot_token()
-    if not token:
-        return
-
-    async def _runner():
-        cur_rows = rows
-        timeout = aiohttp.ClientTimeout(total=15, connect=6)
-        fails = 0
-        try:
-            async with aiohttp.ClientSession(timeout=timeout) as session:
-                for _ in range(pulses):
-                    await asyncio.sleep(interval)
-                    cur_rows = _shift_rows(cur_rows, step=1)
-                    rich_message = _compose_rich_payload(photo_url, body_html, cur_rows, cover_id)
-                    ok = await _edit_rich(session, token, chat_id, message_id, rich_message)
-                    if ok:
-                        fails = 0
-                    else:
-                        fails += 1
-                        if fails >= 2:
-                            break
-        except asyncio.CancelledError:
-            pass
-        except Exception:
-            pass
-        finally:
-            _PULSE_TASKS.pop((chat_id, message_id), None)
-
-    try:
-        _PULSE_TASKS[(chat_id, message_id)] = asyncio.get_running_loop().create_task(_runner())
-    except RuntimeError:
-        pass
-
 async def _send_rich_html_only(
     chat_id: int,
     photo_url: str,
@@ -332,83 +224,44 @@ async def _send_rich_html_only(
     rows: list[list[dict]],
     *,
     cover_id: str = "player_cover",
-    typing_preview_html: Optional[str] = None,
-    pulses: int = 12,
-    interval: float = 3.5,
 ) -> Optional[dict]:
+    """Send photo + compact HTML text + wide colored <tg-button type="url"> in ONE call."""
     token = _bot_token()
     if not token:
         return None
 
+    btn_html = _rows_to_tg_html(rows) if rows else ""
+    rich_body = f"{body_html}<br>{btn_html}" if btn_html else body_html
+    rich_message = {
+        "html": f'<img src="tg://photo?id={cover_id}"/><br>{rich_body}',
+        "media": [{"id": cover_id, "media": {"type": "photo", "media": photo_url}}],
+    }
+
     timeout = aiohttp.ClientTimeout(total=20, connect=8)
     try:
         async with aiohttp.ClientSession(timeout=timeout) as session:
-            initial_html = typing_preview_html if typing_preview_html else body_html
-            initial_rows = [] if typing_preview_html else rows
-            rich_message = _compose_rich_payload(photo_url, initial_html, initial_rows, cover_id)
-
             async with session.post(
                 f"https://api.telegram.org/bot{token}/sendRichMessage",
                 json={"chat_id": chat_id, "rich_message": rich_message},
             ) as resp:
                 result = await resp.json(content_type=None)
-                if not (result.get("ok") and isinstance(result.get("result"), dict)):
-                    logger.warning(f"sendRichMessage failed: {result.get('description')}")
-                    return None
-
-                res_data = result["result"]
-                msg_id = res_data.get("message_id")
-
-            if typing_preview_html and msg_id:
-                await asyncio.sleep(0.32)
-                await _edit_rich(
-                    session,
-                    token,
-                    chat_id,
-                    msg_id,
-                    _compose_rich_payload(photo_url, body_html, [], cover_id),
-                )
-                await asyncio.sleep(0.32)
-                await _edit_rich(
-                    session,
-                    token,
-                    chat_id,
-                    msg_id,
-                    _compose_rich_payload(photo_url, body_html, rows, cover_id),
-                )
-
-            if msg_id and rows:
-                _start_color_pulse(
-                    chat_id,
-                    msg_id,
-                    photo_url,
-                    body_html,
-                    rows,
-                    cover_id=cover_id,
-                    pulses=pulses,
-                    interval=interval,
-                )
-            return res_data
+                if result.get("ok") and isinstance(result.get("result"), dict):
+                    return result["result"]
+                logger.warning(f"sendRichMessage failed: {result.get('description')}")
     except Exception as e:
         logger.warning(f"sendRichMessage error: {e}")
 
     return None
 
-
 # ----------------------------------------------------------
-# 📝 COMPACT HTML TEXT BUILDERS 📝
+# 📝 COMPACT HTML TEXT BUILDERS (NO EXTRA GAP) 📝
 # ----------------------------------------------------------
-def _build_start_preview_html() -> str:
-    bot_title = html.escape(app.name or "MGB_KINGS_MUSIC")
-    return f"<b>Welcome To <i>{bot_title}</i>!!</b><br>"
-
-
 def _build_start_html(user, private: bool) -> str:
     bot_title = html.escape(app.name or "MGB_KINGS_MUSIC")
     if private and user:
         uname = html.escape(user.first_name or "User")
         return (
-            f"<b>Welcome To <i>{bot_title}</i>!!</b><br>"
+            f"<b>Welcome To <i>{bot_title}</i>!!</b>"
             f"<blockquote><b><i>˹ ᴍɢʙ ꭙ ᴋɪɴɢs ˼</i> • ᴍᴜsɪᴄ</b><br>"
             f"⚡ ᴀ ɴᴇᴡ sᴏᴜɴᴅ ᴇxᴘᴇʀɪᴇɴᴄᴇ<br>"
             f"ʙᴏʀɴ ᴛᴏ ᴘʟᴀʏ ᴍᴜsɪᴄ</blockquote>"
@@ -416,7 +269,7 @@ def _build_start_html(user, private: bool) -> str:
             f"<blockquote><b>Enjoy Premium and unlimited Listening experience with <i>{bot_title}</i> ✦</b></blockquote>"
         )
     return (
-        f"<b>Welcome To <i>{bot_title}</i>!!</b><br>"
+        f"<b>Welcome To <i>{bot_title}</i>!!</b>"
         f"<blockquote><b><i>˹ ᴍɢʙ ꭙ ᴋɪɴɢs ˼</i> • ᴍᴜsɪᴄ</b><br>"
         f"⚡ 24/7 ᴏɴʟɪɴᴇ • ᴄʀʏsᴛᴀʟ ᴄʟᴇᴀʀ ᴀᴜᴅɪᴏ</blockquote>"
         f"<blockquote>✦ Use <code>/play</code> followed by a song name or link.</blockquote>"
@@ -427,7 +280,7 @@ def _build_help_html() -> str:
     support_url = getattr(config, "SUPPORT_CHAT", None) or "https://t.me/BOT_TESTING_MGB"
     return (
         f'🔗 <b>ᴀsᴋ ʏᴏᴜʀ ᴅᴏᴜʙᴛs ᴀᴛ <a href="{support_url}">sᴜᴘᴘᴏʀᴛ ᴄʜᴀᴛ</a></b><br>'
-        f"❖ <b>ʜᴇʟᴘ ᴅᴇᴛᴀɪʟs</b> ❖<br>"
+        f"❖ <b>ʜᴇʟᴘ ᴅᴇᴛᴀɪʟs</b> ❖"
         f"<blockquote>ᴄʜᴏᴏsᴇ ᴛʜᴇ ᴄᴀᴛᴇɢᴏʀʏ ꜰᴏʀ ᴡʜɪᴄʜ ʏᴏᴜ ᴡᴀɴɴᴀ ɢᴇᴛ ʜᴇʟᴘ.<br>"
         f"👑 ᴠɪᴘ-sᴛʏʟᴇ sᴜᴘᴘᴏʀᴛ • 22 ʟᴀɴɢᴜᴀɢᴇs • ᴘʀᴇꜰɪx: <code>/</code></blockquote>"
     )
@@ -441,7 +294,6 @@ def _build_help_html() -> str:
 async def rich_start_cb(_, query: types.CallbackQuery):
     await query.answer()
     chat_id = query.message.chat.id
-    _stop_pulse(chat_id, query.message.id)
     private = query.message.chat.type == enums.ChatType.PRIVATE
     body_html = _build_start_html(query.from_user, private)
     rows = _build_start_rows(next(_COLOR_SHIFT))
@@ -467,7 +319,6 @@ async def rich_help_categories_cb(_, query: types.CallbackQuery):
 
     await query.answer()
     chat_id = query.message.chat.id
-    _stop_pulse(chat_id, query.message.id)
     shift = next(_COLOR_SHIFT)
 
     if category.startswith("page_"):
@@ -568,7 +419,6 @@ async def start(_, message: types.Message):
         body_html,
         rows,
         cover_id="player_cover",
-        typing_preview_html=_build_start_preview_html() if private else None,
     )
 
     if private:
@@ -620,4 +470,4 @@ async def _new_member(_, message: types.Message):
             if await db.is_chat(message.chat.id):
                 return
             await db.add_chat(message.chat.id)
-    
+        
