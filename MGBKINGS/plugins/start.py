@@ -39,7 +39,7 @@ _INTRO_CHUNKS = [
 ]
 
 # ----------------------------------------------------------
-# 🎨 AUTO COLOUR CHANGE + FULL-WIDTH HTML BUTTON ENGINE 🎨
+# 🎨 AUTO COLOUR CHANGE + WIDE HTML BUTTON ENGINE 🎨
 # ----------------------------------------------------------
 _STYLE_CYCLE = ("primary", "success", "danger")
 _COLOR_SHIFT = itertools.count(0)
@@ -83,8 +83,14 @@ def _to_url(url=None, callback_data=None) -> str:
     return getattr(config, "SUPPORT_CHAT", None) or "https://t.me/BOT_TESTING_MGB"
 
 
+def _wide_label(text: str, full_row: bool = False) -> str:
+    clean = str(text or "").strip()
+    if full_row:
+        return f"ㅤㅤㅤ{clean}ㅤㅤㅤ"
+    return f"ㅤ{clean}ㅤ"
+
+
 async def _fast_text_intro(chat_id: int) -> None:
-    """Stream intro text at top with effect (no reply/quote box)."""
     token = _bot_token()
     if not token:
         return
@@ -94,7 +100,6 @@ async def _fast_text_intro(chat_id: int) -> None:
     used_draft = False
 
     async with aiohttp.ClientSession(timeout=timeout) as session:
-        # 1) Try native streaming draft first (smooth fade-in typing)
         try:
             for chunk in _INTRO_CHUNKS:
                 async with session.post(
@@ -113,15 +118,16 @@ async def _fast_text_intro(chat_id: int) -> None:
         except Exception:
             used_draft = False
 
-        # 2) Fallback: clean unquoted message with effect + fast typing edit
         msg_id = None
         try:
-            payload = {
-                "chat_id": chat_id,
-                "text": _INTRO_CHUNKS[0],
-                "message_effect_id": random.choice(EFFECT_IDS),
-            }
-            async with session.post(f"https://api.telegram.org/bot{token}/sendMessage", json=payload) as resp:
+            async with session.post(
+                f"https://api.telegram.org/bot{token}/sendMessage",
+                json={
+                    "chat_id": chat_id,
+                    "text": _INTRO_CHUNKS[0],
+                    "message_effect_id": random.choice(EFFECT_IDS),
+                },
+            ) as resp:
                 res = await resp.json(content_type=None)
                 if res.get("ok"):
                     msg_id = res["result"]["message_id"]
@@ -161,17 +167,17 @@ def _build_start_rows(shift: int) -> list[list[dict]]:
     c2 = _STYLE_CYCLE[(2 + shift) % 3]
 
     return [
-        [{"text": "Add Me in your Group", "url": f"https://t.me/{bot_uname}?startgroup=true", "style": c0}],
-        [{"text": "Join Today", "url": channel_url, "style": c0}],
+        [{"text": _wide_label("Add Me in your Group", full_row=True), "url": f"https://t.me/{bot_uname}?startgroup=true", "style": c0}],
+        [{"text": _wide_label("Join Today", full_row=True), "url": channel_url, "style": c1}],
         [
-            {"text": "Updates", "url": channel_url, "style": c1},
-            {"text": "Support", "url": support_url, "style": c1},
+            {"text": _wide_label("Updates"), "url": channel_url, "style": c2},
+            {"text": _wide_label("Support"), "url": support_url, "style": c2},
         ],
         [
-            {"text": "Developer", "url": owner_url, "style": c1},
-            {"text": "Website", "url": "https://github.com/mgbnotfree-creator/MGBMusic", "style": c1},
+            {"text": _wide_label("Developer"), "url": owner_url, "style": c0},
+            {"text": _wide_label("Website"), "url": "https://github.com/mgbnotfree-creator/MGBMusic", "style": c0},
         ],
-        [{"text": "Help & Commands", "url": f"https://t.me/{bot_uname}?start=help", "style": c2}],
+        [{"text": _wide_label("Help & Commands", full_row=True), "url": f"https://t.me/{bot_uname}?start=help", "style": c1}],
     ]
 
 
@@ -185,6 +191,7 @@ def _markup_to_rows(markup, shift: int = 0) -> list[list[dict]]:
     idx = 0
     for row in kb:
         r = []
+        single = len(row) == 1
         for btn in row:
             st = _STYLE_CYCLE[(idx + shift) % 3]
             idx += 1
@@ -194,7 +201,7 @@ def _markup_to_rows(markup, shift: int = 0) -> list[list[dict]]:
             if not raw_text or (not url and not cb):
                 continue
             r.append({
-                "text": raw_text,
+                "text": _wide_label(raw_text, full_row=single),
                 "url": _to_url(url=url, callback_data=cb),
                 "style": st,
             })
@@ -218,7 +225,7 @@ def _shift_rows(rows: list[list[dict]], step: int = 1) -> list[list[dict]]:
 
 
 def _rows_to_tg_html(rows: list[list[dict]]) -> str:
-    """Full-width <tg-button-row> (no align="center") so buttons stretch wide."""
+    """Required align='center' with wide labels so Telegram renders big colored HTML buttons."""
     out = []
     for row in rows:
         btns = []
@@ -228,15 +235,15 @@ def _rows_to_tg_html(rows: list[list[dict]]) -> str:
             u = html.escape(_to_url(url=b.get("url"), callback_data=b.get("callback_data")), quote=True)
             btns.append(f'<tg-button type="url" style="{style}" url="{u}">{text}</tg-button>')
         if btns:
-            out.append(f"<tg-button-row>{''.join(btns)}</tg-button-row>")
+            out.append(f'<tg-button-row align="center">{"".join(btns)}</tg-button-row>')
     return "".join(out)
 
 
 def _compose_rich_payload(photo_url: str, body_html: str, rows: list[list[dict]], cover_id: str) -> dict:
     btn_html = _rows_to_tg_html(rows) if rows else ""
-    full_html = f'<img src="tg://photo?id={cover_id}"/>{body_html}{btn_html}'
+    rich_body = f"{body_html}<br><br>{btn_html}" if btn_html else body_html
     return {
-        "html": full_html,
+        "html": f'<img src="tg://photo?id={cover_id}"/><br>{rich_body}',
         "media": [{"id": cover_id, "media": {"type": "photo", "media": photo_url}}],
     }
 
@@ -280,7 +287,7 @@ def _start_color_pulse(
     *,
     cover_id: str,
     pulses: int = 12,
-    interval: float = 4.0,
+    interval: float = 3.5,
 ) -> None:
     if not chat_id or not message_id or not rows:
         return
@@ -327,7 +334,7 @@ async def _send_rich_html_only(
     cover_id: str = "player_cover",
     typing_preview_html: Optional[str] = None,
     pulses: int = 12,
-    interval: float = 4.0,
+    interval: float = 3.5,
 ) -> Optional[dict]:
     token = _bot_token()
     if not token:
@@ -336,7 +343,6 @@ async def _send_rich_html_only(
     timeout = aiohttp.ClientTimeout(total=20, connect=8)
     try:
         async with aiohttp.ClientSession(timeout=timeout) as session:
-            # Step 1: Send initial card (if typing preview is given, show typing stage first)
             initial_html = typing_preview_html if typing_preview_html else body_html
             initial_rows = [] if typing_preview_html else rows
             rich_message = _compose_rich_payload(photo_url, initial_html, initial_rows, cover_id)
@@ -353,9 +359,8 @@ async def _send_rich_html_only(
                 res_data = result["result"]
                 msg_id = res_data.get("message_id")
 
-            # Step 2: Reveal full text inside card (typing feel)
             if typing_preview_html and msg_id:
-                await asyncio.sleep(0.35)
+                await asyncio.sleep(0.32)
                 await _edit_rich(
                     session,
                     token,
@@ -363,8 +368,7 @@ async def _send_rich_html_only(
                     msg_id,
                     _compose_rich_payload(photo_url, body_html, [], cover_id),
                 )
-                # Step 3: Reveal full-width colored buttons
-                await asyncio.sleep(0.35)
+                await asyncio.sleep(0.32)
                 await _edit_rich(
                     session,
                     token,
@@ -392,15 +396,11 @@ async def _send_rich_html_only(
 
 
 # ----------------------------------------------------------
-# 📝 COMPACT HTML TEXT BUILDERS (ZERO EXTRA BLANK GAPS) 📝
+# 📝 COMPACT HTML TEXT BUILDERS 📝
 # ----------------------------------------------------------
 def _build_start_preview_html() -> str:
     bot_title = html.escape(app.name or "MGB_KINGS_MUSIC")
-    return (
-        f"<b>Welcome To <i>{bot_title}</i>!!</b>"
-        f"<blockquote> </blockquote>"
-        f"<blockquote> </blockquote>"
-    )
+    return f"<b>Welcome To <i>{bot_title}</i>!!</b><br>"
 
 
 def _build_start_html(user, private: bool) -> str:
@@ -408,7 +408,7 @@ def _build_start_html(user, private: bool) -> str:
     if private and user:
         uname = html.escape(user.first_name or "User")
         return (
-            f"<b>Welcome To <i>{bot_title}</i>!!</b>"
+            f"<b>Welcome To <i>{bot_title}</i>!!</b><br>"
             f"<blockquote><b><i>˹ ᴍɢʙ ꭙ ᴋɪɴɢs ˼</i> • ᴍᴜsɪᴄ</b><br>"
             f"⚡ ᴀ ɴᴇᴡ sᴏᴜɴᴅ ᴇxᴘᴇʀɪᴇɴᴄᴇ<br>"
             f"ʙᴏʀɴ ᴛᴏ ᴘʟᴀʏ ᴍᴜsɪᴄ</blockquote>"
@@ -416,7 +416,7 @@ def _build_start_html(user, private: bool) -> str:
             f"<blockquote><b>Enjoy Premium and unlimited Listening experience with <i>{bot_title}</i> ✦</b></blockquote>"
         )
     return (
-        f"<b>Welcome To <i>{bot_title}</i>!!</b>"
+        f"<b>Welcome To <i>{bot_title}</i>!!</b><br>"
         f"<blockquote><b><i>˹ ᴍɢʙ ꭙ ᴋɪɴɢs ˼</i> • ᴍᴜsɪᴄ</b><br>"
         f"⚡ 24/7 ᴏɴʟɪɴᴇ • ᴄʀʏsᴛᴀʟ ᴄʟᴇᴀʀ ᴀᴜᴅɪᴏ</blockquote>"
         f"<blockquote>✦ Use <code>/play</code> followed by a song name or link.</blockquote>"
@@ -427,7 +427,7 @@ def _build_help_html() -> str:
     support_url = getattr(config, "SUPPORT_CHAT", None) or "https://t.me/BOT_TESTING_MGB"
     return (
         f'🔗 <b>ᴀsᴋ ʏᴏᴜʀ ᴅᴏᴜʙᴛs ᴀᴛ <a href="{support_url}">sᴜᴘᴘᴏʀᴛ ᴄʜᴀᴛ</a></b><br>'
-        f"❖ <b>ʜᴇʟᴘ ᴅᴇᴛᴀɪʟs</b> ❖"
+        f"❖ <b>ʜᴇʟᴘ ᴅᴇᴛᴀɪʟs</b> ❖<br>"
         f"<blockquote>ᴄʜᴏᴏsᴇ ᴛʜᴇ ᴄᴀᴛᴇɢᴏʀʏ ꜰᴏʀ ᴡʜɪᴄʜ ʏᴏᴜ ᴡᴀɴɴᴀ ɢᴇᴛ ʜᴇʟᴘ.<br>"
         f"👑 ᴠɪᴘ-sᴛʏʟᴇ sᴜᴘᴘᴏʀᴛ • 22 ʟᴀɴɢᴜᴀɢᴇs • ᴘʀᴇꜰɪx: <code>/</code></blockquote>"
     )
@@ -497,7 +497,7 @@ async def rich_help_categories_cb(_, query: types.CallbackQuery):
         safe_raw = str(raw_text).replace("\n", "<br>")
         help_html = (
             f"<blockquote><b>「 ˹ ᴍɢʙ ꭙ ᴋɪɴɢs ˼ 」</b><br>"
-            f"/{html.escape(category)}</blockquote>{safe_raw}"
+            f"/{html.escape(category)}</blockquote><br>{safe_raw}"
         )
         try:
             mk = buttons.help_markup(query.lang, back=True, chat_id=chat_id)
