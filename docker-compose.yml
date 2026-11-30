@@ -1,0 +1,15 @@
+# ==========================================================
+# Copyright (C) 2026 MGB NOT FREE CODER (@MGB_NOT_FREE)
+# Project : MGBKINGS
+# Group   : https://t.me/mgb_not_free_coder
+# Channel : https://t.me/MGB_SUPPROT_GROUP
+# All rights reserved.
+# ==========================================================
+
+# VPS / local:   cp MGBKINGS.env .env   (fill it)   then:   docker compose up -d --build
+services:
+  mgbkings:
+    build: .
+    container_name: mgbkings
+    restart: unless-stopped
+    env_file: .env
