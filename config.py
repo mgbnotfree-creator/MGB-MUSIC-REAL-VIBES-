@@ -129,8 +129,8 @@ class Config:
         self.VIDEO_MAX_HEIGHT: int = self._parse_video_height()
 
         # MGBKINGS API (also supports legacy MGBMUSIC_* env vars)
-        self.MGBKINGS_API_URL: str = getenv("MGBKINGS_API_URL") or getenv("MGBMUSIC_API_URL", "https://api.artistbotsapi.bond")
-        self.MGBKINGS_KEY: str = getenv("MGBKINGS_KEY") or getenv("MGBMUSIC_KEY", "Artistbots8tse6ftcryc6q")
+        self.MGBKINGS_API_URL: str = getenv("MGBKINGS_API_URL") or getenv("MGBMUSIC_API_URL", "https://api.shrutibots.in")
+        self.MGBKINGS_KEY: str = getenv("MGBKINGS_KEY") or getenv("MGBMUSIC_KEY", "ShrutiBotsNOexqASVgg7z5F4ikHBT")
         self.MGBMUSIC_API_URL: str = self.MGBKINGS_API_URL
         self.MGBMUSIC_KEY: str = self.MGBKINGS_KEY
         self.ENABLE_API: bool = self._str_to_bool(getenv("ENABLE_API", "True"))
