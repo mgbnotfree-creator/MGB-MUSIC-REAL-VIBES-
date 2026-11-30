@@ -13,6 +13,7 @@
 import asyncio
 import hashlib
 import html
+import io
 import itertools
 import json
 import os
@@ -22,6 +23,7 @@ from pathlib import Path
 from typing import Optional
 
 import aiohttp
+from PIL import Image
 from pyrogram import StopPropagation, enums, filters, types
 
 from MGBKINGS import app, config, db, lang, logger
@@ -44,7 +46,7 @@ _LOAD_FRAMES = [
 ]
 
 # ----------------------------------------------------------
-# 🎨 STANDALONE RICH HTML ENGINE (sendRichMessage + AUTO COLOR) 🎨
+# 🎨 RICH HTML ENGINE (EXACT welcome.py sendRichMessage + AUTO COLOR) 🎨
 # ----------------------------------------------------------
 _HTTP: Optional[aiohttp.ClientSession] = None
 _RICH_STATE: dict[tuple[int, int], dict] = {}
@@ -107,24 +109,25 @@ def _btn(text: str, *, url: str = None, callback_data: str = None, style: Option
     return item
 
 
-def _rows_to_tg_html(rows: list[list[dict]]) -> str:
-    """Build <tg-button-row><tg-button> HTML. style=None renders a clean neutral grey pill."""
-    out = []
+def _build_buttons_html(rows: list[list[dict]], neutral_style: Optional[str] = "secondary") -> str:
+    """Exact welcome.py <tg-button-row><tg-button> HTML builder."""
+    rows_html = []
     for row in rows:
-        btns = []
+        btns_html = []
         for b in row:
+            raw_st = b.get("style")
+            style = raw_st if raw_st in _STYLE_CYCLE else neutral_style
+            style_attr = f' style="{style}"' if style else ""
             text = html.escape(str(b.get("text", "")))
-            st = b.get("style")
-            st_attr = f' style="{st}"' if st in _STYLE_CYCLE else ""
             if b.get("url"):
                 u = html.escape(str(b["url"]), quote=True)
-                btns.append(f'<tg-button type="url"{st_attr} url="{u}">{text}</tg-button>')
+                btns_html.append(f'<tg-button type="url"{style_attr} url="{u}">{text}</tg-button>')
             elif b.get("callback_data"):
                 cb = html.escape(str(b["callback_data"]), quote=True)
-                btns.append(f'<tg-button type="callback"{st_attr} data="{cb}">{text}</tg-button>')
-        if btns:
-            out.append(f'<tg-button-row align="center">{"".join(btns)}</tg-button-row>')
-    return "".join(out)
+                btns_html.append(f'<tg-button type="callback"{style_attr} data="{cb}">{text}</tg-button>')
+        if btns_html:
+            rows_html.append(f'<tg-button-row align="center">{"".join(btns_html)}</tg-button-row>')
+    return "".join(rows_html)
 
 
 def _rows_to_botapi_kb(rows: list[list[dict]]) -> dict:
@@ -170,7 +173,6 @@ def _rows_to_pyrogram_markup(rows: list[list[dict]]) -> types.InlineKeyboardMark
 
 
 def _shift_rows(rows: list[list[dict]], step: int = 1) -> list[list[dict]]:
-    """Auto-rotate colored buttons (primary -> success -> danger), keeping neutral grey pills neutral."""
     shifted = []
     for row in rows:
         new_row = []
@@ -184,52 +186,43 @@ def _shift_rows(rows: list[list[dict]], step: int = 1) -> list[list[dict]]:
     return shifted
 
 
-async def _fetch_photo_bytes(photo_url: str) -> tuple[Optional[bytes], str, str]:
-    if not photo_url:
-        return None, "cover.jpg", "image/jpeg"
+def _to_clean_png(raw_bytes: bytes) -> bytes:
+    """Convert any downloaded image (WebP/JPEG/PNG) into clean RGB PNG just like welcome.py."""
+    try:
+        im = Image.open(io.BytesIO(raw_bytes)).convert("RGB")
+        buf = io.BytesIO()
+        im.save(buf, format="PNG")
+        return buf.getvalue()
+    except Exception:
+        return raw_bytes
 
+
+async def _fetch_png_bytes(photo_url: str) -> Optional[bytes]:
+    if not photo_url:
+        return None
     if os.path.isfile(photo_url):
         try:
-            data = Path(photo_url).read_bytes()
-            is_png = data[:8].startswith(b"\x89PNG")
-            return data, ("cover.png" if is_png else "cover.jpg"), ("image/png" if is_png else "image/jpeg")
+            return await asyncio.to_thread(_to_clean_png, Path(photo_url).read_bytes())
         except OSError:
-            return None, "cover.jpg", "image/jpeg"
+            return None
 
     _CACHE_DIR.mkdir(parents=True, exist_ok=True)
     digest = hashlib.md5(photo_url.encode("utf-8")).hexdigest()[:16]
-    cache_file = _CACHE_DIR / f"start_rich_{digest}.img"
+    cache_file = _CACHE_DIR / f"start_rich_{digest}.png"
     if cache_file.exists() and cache_file.stat().st_size > 512:
-        data = cache_file.read_bytes()
-        is_png = data[:8].startswith(b"\x89PNG")
-        return data, ("cover.png" if is_png else "cover.jpg"), ("image/png" if is_png else "image/jpeg")
+        return cache_file.read_bytes()
 
     try:
         timeout = aiohttp.ClientTimeout(total=15, connect=8)
         async with _get_session().get(photo_url, timeout=timeout, allow_redirects=True) as resp:
             if resp.status == 200:
-                data = await resp.read()
-                if data and len(data) > 512:
-                    cache_file.write_bytes(data)
-                    is_png = data[:8].startswith(b"\x89PNG")
-                    return data, ("cover.png" if is_png else "cover.jpg"), ("image/png" if is_png else "image/jpeg")
+                raw = await resp.read()
+                if raw and len(raw) > 512:
+                    png_bytes = await asyncio.to_thread(_to_clean_png, raw)
+                    cache_file.write_bytes(png_bytes)
+                    return png_bytes
     except Exception as e:
         logger.debug(f"Start photo download failed for {photo_url}: {e}")
-    return None, "cover.jpg", "image/jpeg"
-
-
-def _extract_file_id(res: dict) -> Optional[str]:
-    if not isinstance(res, dict):
-        return None
-    photos = res.get("photo")
-    if isinstance(photos, list) and photos:
-        return photos[-1].get("file_id")
-    rm = res.get("rich_message")
-    if isinstance(rm, dict):
-        for m in rm.get("media") or []:
-            fid = (m.get("media") or {}).get("file_id") or m.get("file_id")
-            if fid:
-                return fid
     return None
 
 
@@ -244,71 +237,96 @@ def _clear_state(chat_id: int, message_id: int) -> None:
     _RICH_STATE.pop((chat_id, message_id), None)
 
 
+async def _post_rich_multipart(
+    endpoint: str,
+    chat_id: int,
+    full_html: str,
+    png_bytes: Optional[bytes],
+    message_id: Optional[int] = None,
+) -> dict:
+    token = _bot_token()
+    url = f"https://api.telegram.org/bot{token}/{endpoint}"
+    timeout = aiohttp.ClientTimeout(total=25, connect=10)
+
+    if png_bytes:
+        rich_payload = {
+            "html": full_html,
+            "media": [
+                {
+                    "id": "welcome_cover",
+                    "media": {"type": "photo", "media": "attach://welcome_cover"},
+                }
+            ],
+        }
+        form = aiohttp.FormData()
+        form.add_field("chat_id", str(chat_id))
+        if message_id is not None:
+            form.add_field("message_id", str(message_id))
+        form.add_field("rich_message", json.dumps(rich_payload, ensure_ascii=False))
+        form.add_field("welcome_cover", png_bytes, filename="welcome.png", content_type="image/png")
+        async with _get_session().post(url, data=form, timeout=timeout) as resp:
+            return await resp.json(content_type=None)
+
+    payload = {"chat_id": chat_id, "rich_message": {"html": full_html}}
+    if message_id is not None:
+        payload["message_id"] = message_id
+    async with _get_session().post(url, json=payload, timeout=timeout) as resp:
+        return await resp.json(content_type=None)
+
+
 async def _send_rich_card(chat_id: int, photo_url: str, body: str, rows: list[list[dict]]) -> Optional[dict]:
     token = _bot_token()
     clean_body = re.sub(r'<a\s+href=([^"\'>\s]+)>', r'<a href="\1">', body).replace("\n", "<br>")
-    btn_html = _rows_to_tg_html(rows)
-    photo_bytes, fname, ctype = await _fetch_photo_bytes(photo_url)
-    has_photo = bool(photo_bytes)
+    png_bytes = await _fetch_png_bytes(photo_url)
 
     if token:
-        timeout = aiohttp.ClientTimeout(total=25, connect=10)
-        rich_url = f"https://api.telegram.org/bot{token}/sendRichMessage"
-
-        # 1) Primary: sendRichMessage via multipart attach://cover
-        try:
-            if has_photo:
-                full_html = f'<img src="tg://photo?id=cover"/><br>{clean_body}<br><br>{btn_html}'
-                rich_payload = {
-                    "html": full_html,
-                    "media": [{"id": "cover", "media": {"type": "photo", "media": "attach://cover"}}],
-                }
-                form = aiohttp.FormData()
-                form.add_field("chat_id", str(chat_id))
-                form.add_field("rich_message", json.dumps(rich_payload, ensure_ascii=False))
-                form.add_field("cover", photo_bytes, filename=fname, content_type=ctype)
-                async with _get_session().post(rich_url, data=form, timeout=timeout) as resp:
-                    data = await resp.json(content_type=None)
+        # Try sendRichMessage with exact welcome.py multipart format.
+        # Auto-tests neutral button style variants ("secondary" -> "default" -> "primary")
+        # and strips <blockquote> only if Telegram rejects it, before ever falling back.
+        variants = [
+            (clean_body, "secondary"),
+            (clean_body, "default"),
+            (clean_body, "primary"),
+            (clean_body.replace("<blockquote>", "").replace("</blockquote>", ""), "primary"),
+        ]
+        for v_body, neutral_st in variants:
+            btn_html = _build_buttons_html(rows, neutral_style=neutral_st)
+            if png_bytes:
+                full_html = f'<img src="tg://photo?id=welcome_cover"/><br>{v_body}<br><br>{btn_html}'
             else:
-                full_html = f"{clean_body}<br><br>{btn_html}"
-                async with _get_session().post(
-                    rich_url,
-                    json={"chat_id": chat_id, "rich_message": {"html": full_html}},
-                    timeout=timeout,
-                ) as resp:
-                    data = await resp.json(content_type=None)
+                full_html = f"{v_body}<br><br>{btn_html}"
+            try:
+                data = await _post_rich_multipart("sendRichMessage", chat_id, full_html, png_bytes)
+                if data.get("ok"):
+                    msg_id = data["result"]["message_id"]
+                    if len(_RICH_STATE) > 300:
+                        for k in list(_RICH_STATE.keys())[:100]:
+                            _RICH_STATE.pop(k, None)
+                    _RICH_STATE[(chat_id, msg_id)] = {
+                        "body": body,
+                        "rows": rows,
+                        "png_bytes": png_bytes,
+                        "neutral_st": neutral_st,
+                        "strip_quote": "<blockquote>" not in v_body,
+                        "is_rich": True,
+                    }
+                    return {"chat_id": chat_id, "message_id": msg_id}
+                logger.warning(f"sendRichMessage ({neutral_st}) rejected: {data.get('description')}")
+            except Exception as e:
+                logger.warning(f"sendRichMessage error: {e}")
+                break
 
-            if data.get("ok"):
-                res = data["result"]
-                msg_id = res["message_id"]
-                if len(_RICH_STATE) > 300:
-                    for k in list(_RICH_STATE.keys())[:100]:
-                        _RICH_STATE.pop(k, None)
-                _RICH_STATE[(chat_id, msg_id)] = {
-                    "body": body,
-                    "rows": rows,
-                    "has_photo": has_photo,
-                    "photo_bytes": photo_bytes,
-                    "fname": fname,
-                    "ctype": ctype,
-                    "file_id": _extract_file_id(res),
-                    "is_rich": True,
-                }
-                return {"chat_id": chat_id, "message_id": msg_id}
-            logger.warning(f"sendRichMessage failed: {data.get('description')}")
-        except Exception as e:
-            logger.warning(f"sendRichMessage error: {e}")
-
-        # 2) Fallback: Bot API sendPhoto with colored inline_keyboard
+        # Fallback: Bot API sendPhoto with colored inline_keyboard
         try:
+            timeout = aiohttp.ClientTimeout(total=25, connect=10)
             kb_dict = _rows_to_botapi_kb(rows)
-            if has_photo:
+            if png_bytes:
                 form = aiohttp.FormData()
                 form.add_field("chat_id", str(chat_id))
                 form.add_field("caption", body)
                 form.add_field("parse_mode", "HTML")
                 form.add_field("reply_markup", json.dumps(kb_dict, ensure_ascii=False))
-                form.add_field("photo", photo_bytes, filename=fname, content_type=ctype)
+                form.add_field("photo", png_bytes, filename="welcome.png", content_type="image/png")
                 async with _get_session().post(
                     f"https://api.telegram.org/bot{token}/sendPhoto", data=form, timeout=timeout
                 ) as resp:
@@ -325,14 +343,14 @@ async def _send_rich_card(chat_id: int, photo_url: str, body: str, rows: list[li
                 _RICH_STATE[(chat_id, msg_id)] = {
                     "body": body,
                     "rows": rows,
-                    "has_photo": has_photo,
+                    "has_photo": bool(png_bytes),
                     "is_rich": False,
                 }
                 return {"chat_id": chat_id, "message_id": msg_id}
         except Exception as e:
             logger.warning(f"Bot API fallback send failed: {e}")
 
-    # 3) Final Fallback: Pyrogram
+    # Final fallback: Pyrogram
     try:
         markup = _rows_to_pyrogram_markup(rows)
         sent = await utils.send_media(chat_id=chat_id, media=photo_url, caption=body, reply_markup=markup)
@@ -363,66 +381,34 @@ async def _edit_rich_card(
         new_body = body if body is not None else state["body"]
         new_rows = rows if rows is not None else state["rows"]
         clean_body = re.sub(r'<a\s+href=([^"\'>\s]+)>', r'<a href="\1">', new_body).replace("\n", "<br>")
-        btn_html = _rows_to_tg_html(new_rows)
-        edit_url = f"https://api.telegram.org/bot{token}/editMessageRichMessage"
-        timeout = aiohttp.ClientTimeout(total=20, connect=8)
-
+        if state.get("strip_quote"):
+            clean_body = clean_body.replace("<blockquote>", "").replace("</blockquote>", "")
+        btn_html = _build_buttons_html(new_rows, neutral_style=state.get("neutral_st", "primary"))
+        png_bytes = state.get("png_bytes")
+        full_html = (
+            f'<img src="tg://photo?id=welcome_cover"/><br>{clean_body}<br><br>{btn_html}'
+            if png_bytes
+            else f"{clean_body}<br><br>{btn_html}"
+        )
         try:
-            data = None
-            if state.get("has_photo"):
-                full_html = f'<img src="tg://photo?id=cover"/><br>{clean_body}<br><br>{btn_html}'
-                if state.get("file_id"):
-                    rich_payload = {
-                        "html": full_html,
-                        "media": [{"id": "cover", "media": {"type": "photo", "media": state["file_id"]}}],
-                    }
-                    async with _get_session().post(
-                        edit_url,
-                        json={"chat_id": chat_id, "message_id": message_id, "rich_message": rich_payload},
-                        timeout=timeout,
-                    ) as resp:
-                        data = await resp.json(content_type=None)
-
-                if (not data or not data.get("ok")) and state.get("photo_bytes"):
-                    rich_payload = {
-                        "html": full_html,
-                        "media": [{"id": "cover", "media": {"type": "photo", "media": "attach://cover"}}],
-                    }
-                    form = aiohttp.FormData()
-                    form.add_field("chat_id", str(chat_id))
-                    form.add_field("message_id", str(message_id))
-                    form.add_field("rich_message", json.dumps(rich_payload, ensure_ascii=False))
-                    form.add_field("cover", state["photo_bytes"], filename=state["fname"], content_type=state["ctype"])
-                    async with _get_session().post(edit_url, data=form, timeout=timeout) as resp:
-                        data = await resp.json(content_type=None)
-            else:
-                full_html = f"{clean_body}<br><br>{btn_html}"
-                async with _get_session().post(
-                    edit_url,
-                    json={"chat_id": chat_id, "message_id": message_id, "rich_message": {"html": full_html}},
-                    timeout=timeout,
-                ) as resp:
-                    data = await resp.json(content_type=None)
-
-            if data and data.get("ok"):
+            data = await _post_rich_multipart(
+                "editMessageRichMessage", chat_id, full_html, png_bytes, message_id=message_id
+            )
+            if data.get("ok"):
                 state["body"] = new_body
                 state["rows"] = new_rows
-                fid = _extract_file_id(data.get("result") or {})
-                if fid:
-                    state["file_id"] = fid
                 return True
-
-            desc = (data or {}).get("description", "").lower()
+            desc = (data.get("description") or "").lower()
             if "message is not modified" in desc:
                 return True
             if any(x in desc for x in ("message to edit not found", "message_id_invalid", "chat not found")):
                 _clear_state(chat_id, message_id)
                 return False
+            logger.debug(f"editMessageRichMessage rejected: {data.get('description')}")
         except Exception as e:
             logger.debug(f"editMessageRichMessage error: {e}")
         return False
 
-    # Fallback edit for standard messages
     try:
         markup = _rows_to_pyrogram_markup(rows) if rows is not None else None
         if body is None and markup is not None:
