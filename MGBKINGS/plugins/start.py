@@ -2,13 +2,12 @@
 # Copyright (c) 2026 MGB NOT FREE CODER
 # All Rights Reserved.
 #
-# Project      : MGB API Telegram Music Bot
+# Project      : MGBKINGS API Telegram Music Bot
 # Powered By   : ❖ MGB NOT FREE ❖
 # Type         : API Based Telegram Music Bot
 #
-# Bot          : @Yasmeen_api_bot
 # Channel      : https://t.me/MGB_SUPPROT_GROUP
-# Group        : https://t.me/mgb_not_free_coder
+# Group        : https://t.me/BOT_TESTING_MGB
 # ==========================================================
 
 import asyncio
@@ -25,25 +24,38 @@ from MGBKINGS import app, config, db, lang, logger
 from MGBKINGS.helpers import buttons, utils
 
 # ----------------------------------------------------------
-# ✨ DOUBLE ANIMATION & EFFECT CONFIGURATION ✨
+# ⚡ FAST TEXT SEQUENCE BEFORE CARD ⚡
 # ----------------------------------------------------------
-RAIN_EMOJIS = ["❤️", "🔥", "🥰", "❤️‍🔥", "💥", "🤩", "⚡️", "💯", "✨", "🏆"]
-
-EFFECT_IDS = [
-    "5104841245755180586",  # 🔥 Fire
-    "5046509860389126442",  # 🎉 Celebration
-    "5159385139981059251",  # ❤️ Hearts
+_FAST_TEXT_STEPS = [
+    "<b>Hey, We...</b>",
+    "<b>Hey, We are starting...</b>",
+    "<b>Listen to free music in telegram VCs and in private...</b>",
+    "<b>⚡ Loading MGBKINGS Music Menu...</b>",
 ]
 
-_LOAD_FRAMES = [
-    "⏳ <b>लोड हो रहा है...</b>\n<blockquote>⚡ MGB NOT FREE CODER ⚡</blockquote>\n<code>■□□□□□□□□□</code>",
-    "⌛ <b>डेटा कनेक्ट कर रहा है...</b>\n<blockquote>⚡ MGB NOT FREE CODER ⚡</blockquote>\n<code>■■■■□□□□□□</code>",
-    "⏳ <b>इफेक्ट्स स्टार्ट कर रहा है...</b>\n<blockquote>⚡ MGB NOT FREE CODER ⚡</blockquote>\n<code>■■■■■■■□□□</code>",
-    "✨ <b>बॉट तैयार है!</b>\n<blockquote>⚡ MGB NOT FREE CODER ⚡</blockquote>\n<code>■■■■■■■■■■</code>",
-]
+
+async def _fast_text_intro(message: types.Message) -> None:
+    msg = None
+    try:
+        msg = await message.reply_text(_FAST_TEXT_STEPS[0], parse_mode=enums.ParseMode.HTML)
+        for step in _FAST_TEXT_STEPS[1:]:
+            await asyncio.sleep(0.22)
+            try:
+                await msg.edit_text(step, parse_mode=enums.ParseMode.HTML)
+            except Exception:
+                break
+        await asyncio.sleep(0.25)
+        await msg.delete()
+    except Exception:
+        if msg:
+            try:
+                await msg.delete()
+            except Exception:
+                pass
+
 
 # ----------------------------------------------------------
-# 🎨 RICH HTML COLOUR BUTTON ENGINE + AUTO COLOUR CHANGE 🎨
+# 🎨 AUTO COLOUR CHANGE + BIG HTML BUTTON ENGINE 🎨
 # ----------------------------------------------------------
 _STYLE_CYCLE = ("primary", "success", "danger")
 _COLOR_SHIFT = itertools.count(0)
@@ -84,11 +96,18 @@ def _to_url(url=None, callback_data=None) -> str:
         return f"https://t.me/{bot_uname}?start=help"
     if cb == "start":
         return f"https://t.me/{bot_uname}?start=true"
-    return getattr(config, "SUPPORT_CHAT", None) or "https://t.me/mgb_not_free_coder"
+    return getattr(config, "SUPPORT_CHAT", None) or "https://t.me/BOT_TESTING_MGB"
+
+
+def _big_label(text: str, wide: bool = False) -> str:
+    clean = str(text or "").strip()
+    if wide:
+        return f"ㅤㅤ{clean}ㅤㅤ"
+    return f"ㅤ{clean}ㅤ"
 
 
 def _build_start_rows(shift: int) -> list[list[dict]]:
-    support_url = getattr(config, "SUPPORT_CHAT", None) or "https://t.me/mgb_not_free_coder"
+    support_url = getattr(config, "SUPPORT_CHAT", None) or "https://t.me/BOT_TESTING_MGB"
     channel_url = getattr(config, "SUPPORT_CHANNEL", None) or "https://t.me/MGB_SUPPROT_GROUP"
     owner_url = "https://t.me/MGB_NOT_FREE_1"
     bot_uname = _bot_username()
@@ -98,17 +117,39 @@ def _build_start_rows(shift: int) -> list[list[dict]]:
     c2 = _STYLE_CYCLE[(2 + shift) % 3]
 
     return [
-        [{"text": "Add Me in your Group", "url": f"https://t.me/{bot_uname}?startgroup=true", "style": c0}],
-        [{"text": "Join Today", "url": channel_url, "style": c1}],
         [
-            {"text": "Updates", "url": channel_url, "style": c2},
-            {"text": "Support", "url": support_url, "style": c2},
+            {
+                "text": _big_label("Add Me in your Group", wide=True),
+                "url": f"https://t.me/{bot_uname}?startgroup=true",
+                "style": c0,
+            }
         ],
         [
-            {"text": "Developer", "url": owner_url, "style": c0},
-            {"text": "Website", "url": "https://github.com/mgbnotfree-creator/MGBMusic", "style": c0},
+            {
+                "text": _big_label("Join Today", wide=True),
+                "url": channel_url,
+                "style": c1,
+            }
         ],
-        [{"text": "Help & Commands", "url": f"https://t.me/{bot_uname}?start=help", "style": c1}],
+        [
+            {"text": _big_label("Updates"), "url": channel_url, "style": c2},
+            {"text": _big_label("Support"), "url": support_url, "style": c2},
+        ],
+        [
+            {"text": _big_label("Developer"), "url": owner_url, "style": c0},
+            {
+                "text": _big_label("Website"),
+                "url": "https://github.com/mgbnotfree-creator/MGBMusic",
+                "style": c0,
+            },
+        ],
+        [
+            {
+                "text": _big_label("Help & Commands", wide=True),
+                "url": f"https://t.me/{bot_uname}?start=help",
+                "style": c1,
+            }
+        ],
     ]
 
 
@@ -122,16 +163,17 @@ def _markup_to_rows(markup, shift: int = 0) -> list[list[dict]]:
     idx = 0
     for row in kb:
         r = []
+        is_single = len(row) == 1
         for btn in row:
             st = _STYLE_CYCLE[(idx + shift) % 3]
             idx += 1
-            text = str(getattr(btn, "text", "") or "")
+            raw_text = str(getattr(btn, "text", "") or "")
             url = getattr(btn, "url", None)
             cb = getattr(btn, "callback_data", None)
-            if not text or (not url and not cb):
+            if not raw_text or (not url and not cb):
                 continue
             r.append({
-                "text": text,
+                "text": _big_label(raw_text, wide=is_single),
                 "url": _to_url(url=url, callback_data=cb),
                 "style": st,
             })
@@ -155,7 +197,6 @@ def _shift_rows(rows: list[list[dict]], step: int = 1) -> list[list[dict]]:
 
 
 def _rows_to_tg_html(rows: list[list[dict]]) -> str:
-    """Render HTML colored buttons using <tg-button type="url" style="primary|success|danger">."""
     out = []
     for row in rows:
         btns = []
@@ -179,52 +220,6 @@ def _compose_rich_payload(photo_url: str, caption: str, rows: list[list[dict]], 
     }
 
 
-async def _send_rich_html_only(
-    chat_id: int,
-    photo_url: str,
-    caption: str,
-    rows: list[list[dict]],
-    *,
-    cover_id: str = "player_cover",
-    pulses: int = 8,
-    interval: float = 3.0,
-) -> Optional[dict]:
-    """Send rich HTML card with colored <tg-button> elements and no extra bottom keyboard."""
-    token = _bot_token()
-    if not token:
-        return None
-
-    rich_message = _compose_rich_payload(photo_url, caption, rows, cover_id)
-    timeout = aiohttp.ClientTimeout(total=20, connect=8)
-
-    try:
-        async with aiohttp.ClientSession(timeout=timeout) as session:
-            async with session.post(
-                f"https://api.telegram.org/bot{token}/sendRichMessage",
-                json={"chat_id": chat_id, "rich_message": rich_message},
-            ) as resp:
-                result = await resp.json(content_type=None)
-                if result.get("ok") and isinstance(result.get("result"), dict):
-                    msg_id = result["result"].get("message_id")
-                    if msg_id and rows:
-                        _start_color_pulse(
-                            chat_id,
-                            msg_id,
-                            photo_url,
-                            caption,
-                            rows,
-                            cover_id=cover_id,
-                            pulses=pulses,
-                            interval=interval,
-                        )
-                    return result["result"]
-                logger.warning(f"sendRichMessage failed: {result.get('description')}")
-    except Exception as e:
-        logger.warning(f"sendRichMessage error: {e}")
-
-    return None
-
-
 def _start_color_pulse(
     chat_id: int,
     message_id: int,
@@ -233,8 +228,8 @@ def _start_color_pulse(
     rows: list[list[dict]],
     *,
     cover_id: str,
-    pulses: int = 8,
-    interval: float = 3.0,
+    pulses: int = 12,
+    interval: float = 2.5,
 ) -> None:
     if not chat_id or not message_id or not rows:
         return
@@ -276,70 +271,56 @@ def _start_color_pulse(
         pass
 
 
-# ----------------------------------------------------------
-# ✨ DOUBLE ANIMATION HELPERS ✨
-# ----------------------------------------------------------
-async def _emoji_burst(chat_id: int, message_id: int, emoji: str):
+async def _send_rich_html_only(
+    chat_id: int,
+    photo_url: str,
+    caption: str,
+    rows: list[list[dict]],
+    *,
+    cover_id: str = "player_cover",
+    pulses: int = 12,
+    interval: float = 2.5,
+) -> Optional[dict]:
+    token = _bot_token()
+    if not token:
+        return None
+
+    rich_message = _compose_rich_payload(photo_url, caption, rows, cover_id)
+    timeout = aiohttp.ClientTimeout(total=20, connect=8)
+
     try:
-        await app.send_reaction(
-            chat_id=chat_id,
-            message_id=message_id,
-            emoji=emoji,
-            big=True,
-        )
-    except Exception:
-        pass
+        async with aiohttp.ClientSession(timeout=timeout) as session:
+            async with session.post(
+                f"https://api.telegram.org/bot{token}/sendRichMessage",
+                json={"chat_id": chat_id, "rich_message": rich_message},
+            ) as resp:
+                result = await resp.json(content_type=None)
+                if result.get("ok") and isinstance(result.get("result"), dict):
+                    msg_id = result["result"].get("message_id")
+                    if msg_id and rows:
+                        _start_color_pulse(
+                            chat_id,
+                            msg_id,
+                            photo_url,
+                            caption,
+                            rows,
+                            cover_id=cover_id,
+                            pulses=pulses,
+                            interval=interval,
+                        )
+                    return result["result"]
+                logger.warning(f"sendRichMessage failed: {result.get('description')}")
+    except Exception as e:
+        logger.warning(f"sendRichMessage error: {e}")
+
+    return None
 
 
-async def _loading_animation(message: types.Message):
-    msg = None
-    try:
-        try:
-            msg = await message.reply_text(
-                _LOAD_FRAMES[0],
-                parse_mode=enums.ParseMode.HTML,
-                effect_id=int(random.choice(EFFECT_IDS)),
-            )
-        except Exception:
-            msg = await message.reply_text(
-                _LOAD_FRAMES[0],
-                parse_mode=enums.ParseMode.HTML,
-            )
-
-        for frame in _LOAD_FRAMES[1:]:
-            await asyncio.sleep(0.35)
-            try:
-                await msg.edit_text(frame, parse_mode=enums.ParseMode.HTML)
-            except Exception:
-                break
-
-        await asyncio.sleep(0.35)
-        await msg.delete()
-    except Exception:
-        if msg:
-            try:
-                await msg.delete()
-            except Exception:
-                pass
-
-
-async def _double_animation(message: types.Message):
-    e1 = random.choice(["❤️", "🔥", "❤️‍🔥"])
-    e2 = random.choice(["🔥", "🎉", "💥", "🤩", "⚡️"])
-
-    async def _two_reactions():
-        await _emoji_burst(message.chat.id, message.id, e1)
-        await asyncio.sleep(0.75)
-        await _emoji_burst(message.chat.id, message.id, e2)
-
-    await asyncio.gather(
-        _two_reactions(),
-        _loading_animation(message),
-    )
-
-
-def _build_start_caption(user, private: bool) -> str:
-    bot_title = html.escape(app.name or "MGBKINGS")
+# ----------------------------------------------------------
+# 📝 TEXT BLOCK BUILDERS 📝
+# ----------------------------------------------------------
+def _build_start_text(user, private: bool) -> str:
+    bot_title = html.escape(app.name or "MGB_KINGS_MUSIC")
     if private and user:
         uname = html.escape(user.first_name or "User")
         return (
@@ -348,24 +329,24 @@ def _build_start_caption(user, private: bool) -> str:
             f"⚡ ᴀ ɴᴇᴡ sᴏᴜɴᴅ ᴇxᴘᴇʀɪᴇɴᴄᴇ\n"
             f"ʙᴏʀɴ ᴛᴏ ᴘʟᴀʏ ᴍᴜsɪᴄ</blockquote>\n\n"
             f"<blockquote>🎧 <b>ʜᴇʏ, {uname}</b></blockquote>\n\n"
-            f"<b>Enjoy Premium and unlimited Listening experience with ˹ ᴍɢʙ ꭙ ᴋɪɴɢs ˼ ✦</b>"
+            f"<b>Enjoy Premium and unlimited Listening experience with ˹ ᴍɢʙ ꭙ ᴋɪɴɢs ˼ ✦</b>\n"
+            f"<blockquote>✦ Send a song name or use <code>/play</code> to start streaming.</blockquote>"
         )
     return (
         f"<b>Welcome To {bot_title} !!</b>\n\n"
         f"<blockquote><b>˹ ᴍɢʙ ꭙ ᴋɪɴɢs ˼</b> • ᴍᴜsɪᴄ\n"
         f"⚡ 24/7 ᴏɴʟɪɴᴇ • ᴄʀʏsᴛᴀʟ ᴄʟᴇᴀʀ ᴀᴜᴅɪᴏ</blockquote>\n\n"
-        f"✦ <i>Use <code>/play</code> followed by a song name or link to start streaming.</i>"
+        f"<blockquote>✦ Use <code>/play</code> followed by a song name or link.</blockquote>"
     )
 
 
-def _build_help_home_caption() -> str:
-    support_url = getattr(config, "SUPPORT_CHAT", "https://t.me/mgb_not_free_coder")
+def _build_help_text() -> str:
+    support_url = getattr(config, "SUPPORT_CHAT", None) or "https://t.me/BOT_TESTING_MGB"
     return (
         f'🔗 <b>ᴀsᴋ ʏᴏᴜʀ ᴅᴏᴜʙᴛs ᴀᴛ <a href="{support_url}">sᴜᴘᴘᴏʀᴛ ᴄʜᴀᴛ</a></b>\n'
-        f"❖ <b>ʜᴇʟᴘ ᴅᴇᴛᴀɪʟs</b> ❖\n"
+        f"❖ <b>ʜᴇʟᴘ ᴅᴇᴛᴀɪʟs</b> ❖\n\n"
         f"<blockquote>ᴄʜᴏᴏsᴇ ᴛʜᴇ ᴄᴀᴛᴇɢᴏʀʏ ꜰᴏʀ ᴡʜɪᴄʜ ʏᴏᴜ ᴡᴀɴɴᴀ ɢᴇᴛ ʜᴇʟᴘ.\n"
-        f"👑 ᴠɪᴘ-sᴛʏʟᴇ sᴜᴘᴘᴏʀᴛ. ᴘʀɪᴏʀɪᴛʏ ʜᴇʟᴘ, ᴀɴʏᴛɪᴍᴇ.\n"
-        f"🌐 ʟᴀɴɢᴜᴀɢᴇs: ᴀᴠᴀɪʟᴀʙʟᴇ ɪɴ 22 ʟᴀɴɢᴜᴀɢᴇs. ᴀʟʟ ᴄᴏᴍᴍᴀɴᴅs ᴄᴀɴ ʙᴇ ᴜsᴇᴅ ᴡɪᴛʜ: <code>/</code></blockquote>"
+        f"👑 ᴠɪᴘ-sᴛʏʟᴇ sᴜᴘᴘᴏʀᴛ • 22 ʟᴀɴɢᴜᴀɢᴇs • ᴘʀᴇꜰɪx: <code>/</code></blockquote>"
     )
 
 
@@ -379,7 +360,7 @@ async def rich_start_cb(_, query: types.CallbackQuery):
     chat_id = query.message.chat.id
     _stop_pulse(chat_id, query.message.id)
     private = query.message.chat.type == enums.ChatType.PRIVATE
-    text = _build_start_caption(query.from_user, private)
+    text = _build_start_text(query.from_user, private)
     rows = _build_start_rows(next(_COLOR_SHIFT))
     pic = get_random_start_img()
 
@@ -388,7 +369,7 @@ async def rich_start_cb(_, query: types.CallbackQuery):
     except Exception:
         pass
 
-    await _send_rich_html_only(chat_id, pic, text, rows, cover_id="player_cover", pulses=8)
+    await _send_rich_html_only(chat_id, pic, text, rows, cover_id="player_cover")
     raise StopPropagation
 
 
@@ -411,16 +392,16 @@ async def rich_help_categories_cb(_, query: types.CallbackQuery):
             page = int(category.split("_", 1)[1])
         except ValueError:
             page = 0
-        help_text = _build_help_home_caption()
+        help_text = _build_help_text()
         try:
             mk = buttons.help_markup(query.lang, back=False, chat_id=chat_id, page=page)
         except TypeError:
             mk = buttons.help_markup(query.lang)
         rows = _markup_to_rows(mk, shift)
     elif category in ("main", "man") or data == "help":
-        help_text = _build_help_home_caption()
+        help_text = _build_help_text()
         try:
-            mk = buttons.help_markup(query.lang, back=False, chat_id=chat_id, page=0)
+            mk = buttons.help_markup(query.lang, back=False, chat_id=chat_id)
         except TypeError:
             mk = buttons.help_markup(query.lang)
         rows = _markup_to_rows(mk, shift)
@@ -447,7 +428,7 @@ async def rich_help_categories_cb(_, query: types.CallbackQuery):
         pass
 
     pic = get_random_start_img()
-    await _send_rich_html_only(chat_id, pic, help_text, rows, cover_id="help_cover", pulses=8)
+    await _send_rich_html_only(chat_id, pic, help_text, rows, cover_id="help_cover")
     raise StopPropagation
 
 
@@ -462,21 +443,16 @@ async def _help(_, m: types.Message):
     except Exception:
         pass
 
-    help_text = _build_help_home_caption()
+    help_text = _build_help_text()
     shift = next(_COLOR_SHIFT)
     try:
-        mk = buttons.help_markup(m.lang, back=False, chat_id=m.chat.id, page=0)
+        mk = buttons.help_markup(m.lang, back=False, chat_id=m.chat.id)
     except TypeError:
         mk = buttons.help_markup(m.lang)
     rows = _markup_to_rows(mk, shift)
     pic = get_random_start_img()
 
-    sent_data = await _send_rich_html_only(m.chat.id, pic, help_text, rows, cover_id="help_cover", pulses=8)
-    if sent_data and "message_id" in sent_data:
-        try:
-            await app.send_reaction(m.chat.id, sent_data["message_id"], "👏", big=True)
-        except Exception:
-            pass
+    await _send_rich_html_only(m.chat.id, pic, help_text, rows, cover_id="help_cover")
 
 
 @app.on_message(filters.command(["start"]))
@@ -497,20 +473,13 @@ async def start(_, message: types.Message):
 
     private = message.chat.type == enums.ChatType.PRIVATE
     if private:
-        await _double_animation(message)
+        await _fast_text_intro(message)
 
-    text = _build_start_caption(message.from_user, private)
+    text = _build_start_text(message.from_user, private)
     rows = _build_start_rows(next(_COLOR_SHIFT))
     pic = get_random_start_img()
 
-    sent_data = await _send_rich_html_only(message.chat.id, pic, text, rows, cover_id="player_cover", pulses=8)
-    if private and sent_data and "message_id" in sent_data:
-        try:
-            selected_emoji = random.choice(["🍓", "❤️‍🔥", "⚡", "🔥", "🥰", "🎉", "💖"])
-            await asyncio.sleep(0.4)
-            await app.send_reaction(message.chat.id, sent_data["message_id"], selected_emoji, big=True)
-        except Exception:
-            pass
+    await _send_rich_html_only(message.chat.id, pic, text, rows, cover_id="player_cover")
 
     if private:
         if await db.is_user(message.from_user.id):
@@ -528,7 +497,7 @@ async def settings(_, message: types.Message):
         pass
     admin_only = await db.get_play_mode(message.chat.id)
     force_admin = await db.get_force_mode(message.chat.id)
-    sent = await utils.safe_text(
+    await utils.safe_text(
         message,
         f"<blockquote><b>「 ˹ ᴍɢʙ ꭙ ᴋɪɴɢs ˼ 」</b>\n/settings</blockquote>\n\n"
         + message.lang["start_settings"].format(message.chat.title),
@@ -537,11 +506,6 @@ async def settings(_, message: types.Message):
         ),
         quote=True,
     )
-    if sent:
-        try:
-            await app.send_reaction(message.chat.id, sent.id, "❤️", big=True)
-        except Exception:
-            pass
 
 
 @app.on_message(filters.new_chat_members, group=7)
@@ -557,4 +521,4 @@ async def _new_member(_, message: types.Message):
             if await db.is_chat(message.chat.id):
                 return
             await db.add_chat(message.chat.id)
-                   
+        
