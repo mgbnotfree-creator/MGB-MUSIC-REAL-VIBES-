@@ -28,7 +28,7 @@ from MGBKINGS.helpers import buttons, utils
 # ----------------------------------------------------------
 # ⚙️ COLOUR MODE SWITCH ⚙️
 # False = Rich HTML Pill Buttons inside bubble (sendRichMessage)
-# True  = 100% Guaranteed Live 3-Sec Auto Colour Change (sendPhoto + Colored Buttons)
+# True  = 100% Guaranteed Live Auto Colour Change (sendPhoto + Colored Buttons)
 # ----------------------------------------------------------
 LIVE_COLOR_PULSE_MODE = False
 
@@ -54,6 +54,7 @@ _STYLE_CYCLE = ("primary", "success", "danger")
 _COLOR_SHIFT = itertools.count(0)
 _PULSE_TASKS: dict[tuple[int, int], asyncio.Task] = {}
 _LAST_MENU_MSG: dict[int, int] = {}
+_WORKING_RICH_EDIT: Optional[tuple[str, str]] = None
 _SAFE_CB_RE = re.compile(r"^[A-Za-z0-9_-]{1,50}$")
 
 
@@ -343,6 +344,89 @@ def _extract_photo_file_id(res_data: dict) -> Optional[str]:
     return None
 
 
+def _build_rich_edit_payload(
+    mode: str,
+    chat_id: int,
+    message_id: int,
+    rich_message: dict,
+) -> dict:
+    if mode == "nested_full":
+        return {
+            "chat_id": chat_id,
+            "message_id": message_id,
+            "rich_message": rich_message,
+        }
+    if mode == "nested_html":
+        return {
+            "chat_id": chat_id,
+            "message_id": message_id,
+            "rich_message": {"html": rich_message["html"]},
+        }
+    if mode == "flat_full":
+        return {
+            "chat_id": chat_id,
+            "message_id": message_id,
+            "html": rich_message["html"],
+            "media": rich_message["media"],
+        }
+    return {
+        "chat_id": chat_id,
+        "message_id": message_id,
+        "html": rich_message["html"],
+    }
+
+
+async def _edit_rich_smart(
+    session: aiohttp.ClientSession,
+    token: str,
+    chat_id: int,
+    message_id: int,
+    rich_message: dict,
+) -> tuple[bool, list[str]]:
+    global _WORKING_RICH_EDIT
+    errors: list[str] = []
+
+    candidates: list[tuple[str, str]] = [
+        ("editMessageRichMessage", "nested_full"),
+        ("editMessageRichMessage", "nested_html"),
+        ("editRichMessage", "nested_full"),
+        ("editRichMessage", "nested_html"),
+        ("editMessageRich", "nested_full"),
+        ("editMessageRich", "nested_html"),
+        ("editMessageRichContent", "nested_full"),
+        ("editMessageText", "nested_full"),
+        ("editMessageCaption", "nested_full"),
+        ("editMessageRichMessage", "flat_full"),
+        ("editRichMessage", "flat_full"),
+        ("editMessageRichMessage", "flat_html"),
+        ("editRichMessage", "flat_html"),
+    ]
+
+    if _WORKING_RICH_EDIT:
+        candidates = [_WORKING_RICH_EDIT] + [c for c in candidates if c != _WORKING_RICH_EDIT]
+
+    for method, mode in candidates:
+        payload = _build_rich_edit_payload(mode, chat_id, message_id, rich_message)
+        try:
+            async with session.post(
+                f"https://api.telegram.org/bot{token}/{method}",
+                json=payload,
+            ) as resp:
+                res = await resp.json(content_type=None)
+                if res.get("ok"):
+                    _WORKING_RICH_EDIT = (method, mode)
+                    return True, errors
+                desc = str(res.get("description") or res)
+                if "message is not modified" in desc.lower():
+                    _WORKING_RICH_EDIT = (method, mode)
+                    return True, errors
+                errors.append(f"{method}({mode}): {desc}")
+        except Exception as e:
+            errors.append(f"{method}({mode}): {e}")
+
+    return False, errors
+
+
 def _start_color_pulse(
     chat_id: int,
     message_id: int,
@@ -352,8 +436,8 @@ def _start_color_pulse(
     *,
     is_rich: bool,
     cover_id: str,
-    pulses: int = 12,
-    interval: float = 3.0,
+    pulses: int = 15,
+    interval: float = 5.5,
 ) -> None:
     if not chat_id or not message_id or not rows:
         return
@@ -364,33 +448,19 @@ def _start_color_pulse(
 
     async def _runner():
         cur_rows = rows
+        wait_sec = max(interval, 5.5) if is_rich else interval
         timeout = aiohttp.ClientTimeout(total=15, connect=6)
         try:
             async with aiohttp.ClientSession(timeout=timeout) as session:
                 for _ in range(pulses):
-                    await asyncio.sleep(interval)
+                    await asyncio.sleep(wait_sec)
                     cur_rows = _shift_rows(cur_rows, step=1)
 
                     if is_rich:
                         rich_message = _compose_rich_payload(photo_ref, body_html, cur_rows, cover_id)
-                        ok = False
-                        for method in ("editMessageRichMessage", "editRichMessage"):
-                            try:
-                                async with session.post(
-                                    f"https://api.telegram.org/bot{token}/{method}",
-                                    json={
-                                        "chat_id": chat_id,
-                                        "message_id": message_id,
-                                        "rich_message": rich_message,
-                                    },
-                                ) as resp:
-                                    res = await resp.json(content_type=None)
-                                    if res.get("ok"):
-                                        ok = True
-                                        break
-                            except Exception:
-                                pass
+                        ok, errs = await _edit_rich_smart(session, token, chat_id, message_id, rich_message)
                         if not ok:
+                            logger.warning("[AUTO-COLOR] Rich edit failed: " + " | ".join(errs[:4]))
                             break
                     else:
                         async with session.post(
@@ -424,8 +494,8 @@ async def _send_card(
     *,
     cover_id: str = "player_cover",
     track_menu: bool = True,
-    pulses: int = 12,
-    interval: float = 3.0,
+    pulses: int = 15,
+    interval: float = 5.5,
 ) -> Optional[dict]:
     token = _bot_token()
     if not token:
@@ -465,7 +535,7 @@ async def _send_card(
             except Exception as e:
                 logger.warning(f"sendRichMessage error: {e}")
 
-        # 2) Guaranteed Live 3-Sec Auto Colour Pulse Card (sendPhoto + Colored Buttons)
+        # 2) Guaranteed Live Auto Colour Pulse Card (sendPhoto + Colored Buttons)
         try:
             async with session.post(
                 f"https://api.telegram.org/bot{token}/sendPhoto",
@@ -493,7 +563,7 @@ async def _send_card(
                             is_rich=False,
                             cover_id=cover_id,
                             pulses=pulses,
-                            interval=interval,
+                            interval=3.0,
                         )
                     return res_data
                 logger.warning(f"sendPhoto failed: {result.get('description')}")
@@ -682,7 +752,7 @@ async def rich_menu_cb(_, query: types.CallbackQuery):
 
 
 # ----------------------------------------------------------
-# 🤖 BOT COMMANDS (START, HELP, SETTINGS) 🤖
+# 🤖 BOT COMMANDS (START, HELP, SETTINGS, TESTCOLOR) 🤖
 # ----------------------------------------------------------
 @app.on_message(filters.command(["help"]) & ~app.bl_users)
 @lang.language()
@@ -788,4 +858,22 @@ async def _new_member(_, message: types.Message):
             if await db.is_chat(message.chat.id):
                 return
             await db.add_chat(message.chat.id)
-                
+
+
+@app.on_message(filters.command(["testcolor"]) & filters.private)
+async def _test_color_edit(_, message: types.Message):
+    chat_id = message.chat.id
+    mid = _LAST_MENU_MSG.get(chat_id)
+    if not mid:
+        return await message.reply_text("Pehle /start bhejo, phir /testcolor chalao.")
+    token = _bot_token()
+    body_html = _build_start_html(message.from_user, True)
+    rows = _build_start_rows(next(_COLOR_SHIFT))
+    rich_message = _compose_rich_payload(get_random_start_img(), body_html, rows, "player_cover")
+    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=20)) as session:
+        ok, errs = await _edit_rich_smart(session, token, chat_id, mid, rich_message)
+    if ok:
+        await message.reply_text(f"✅ Working Method: {_WORKING_RICH_EDIT}")
+    else:
+        await message.reply_text("❌ Errors:\n" + "\n".join(errs[:8]))
+                            
