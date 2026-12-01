@@ -11,10 +11,12 @@
 # ==========================================================
 
 import asyncio
+import base64
 import html
 import itertools
 import os
 import random
+import re
 from typing import Optional
 
 import aiohttp
@@ -39,10 +41,13 @@ _INTRO_CHUNKS = [
 ]
 
 # ----------------------------------------------------------
-# 🎨 AUTO COLOUR SHIFT + WIDE HTML BUTTON ENGINE 🎨
+# 🎨 AUTO COLOUR CHANGE + WIDE HTML BUTTON ENGINE 🎨
 # ----------------------------------------------------------
 _STYLE_CYCLE = ("primary", "success", "danger")
 _COLOR_SHIFT = itertools.count(0)
+_PULSE_TASKS: dict[tuple[int, int], asyncio.Task] = {}
+_LAST_MENU_MSG: dict[int, int] = {}
+_SAFE_CB_RE = re.compile(r"^[A-Za-z0-9_-]{1,50}$")
 
 
 def _bot_token() -> str:
@@ -61,6 +66,57 @@ def get_random_start_img() -> str:
     return random.choice(img_list) if img_list else "https://i.ibb.co/8nyBbj1G/uploaded-image.jpg"
 
 
+def _stop_pulse(chat_id: int, message_id: int) -> None:
+    task = _PULSE_TASKS.pop((chat_id, message_id), None)
+    if task and not task.done():
+        task.cancel()
+
+
+async def _delete_last_menu(chat_id: int) -> None:
+    old_id = _LAST_MENU_MSG.pop(chat_id, None)
+    if not old_id:
+        return
+    _stop_pulse(chat_id, old_id)
+    try:
+        await app.delete_messages(chat_id, old_id)
+    except Exception:
+        pass
+
+
+def _encode_cb(cb: str) -> str:
+    cb = str(cb or "").strip()
+    if cb == "start":
+        return "home"
+    if cb == "help":
+        return "help"
+    if _SAFE_CB_RE.match(cb):
+        return f"cb_{cb}"
+    b64 = base64.urlsafe_b64encode(cb.encode("utf-8")).decode("ascii").rstrip("=")
+    return f"b64_{b64}"
+
+
+def _decode_cb(arg: str) -> Optional[str]:
+    arg = str(arg or "").strip()
+    if not arg:
+        return None
+    if arg == "help":
+        return "help"
+    if arg == "home":
+        return "start"
+    if arg.startswith("cb_"):
+        return arg[3:]
+    if arg.startswith("b64_"):
+        raw = arg[4:]
+        pad = "=" * (-len(raw) % 4)
+        try:
+            return base64.urlsafe_b64decode((raw + pad).encode("ascii")).decode("utf-8")
+        except Exception:
+            return None
+    if arg.startswith("help_"):
+        return arg
+    return None
+
+
 def _to_url(url=None, callback_data=None) -> str:
     if url:
         u = str(url).strip()
@@ -69,17 +125,19 @@ def _to_url(url=None, callback_data=None) -> str:
         return u
     bot_uname = _bot_username()
     cb = str(callback_data or "").strip()
-    if cb == "help" or cb.startswith("help_"):
-        return f"https://t.me/{bot_uname}?start=help"
-    if cb == "start":
-        return f"https://t.me/{bot_uname}?start=true"
+    if cb:
+        return f"https://t.me/{bot_uname}?start={_encode_cb(cb)}"
     return getattr(config, "SUPPORT_CHAT", None) or "https://t.me/BOT_TESTING_MGB"
 
 
-def _wide_label(text: str, full_row: bool = False) -> str:
+def _wide_label(text: str, row_len: int = 1) -> str:
     clean = str(text or "").strip()
-    if full_row:
-        return f"ㅤㅤㅤ{clean}ㅤㅤㅤ"
+    if row_len == 1:
+        pad = max(4, min(11, (28 - len(clean)) // 2))
+        return f"{'ㅤ' * pad}{clean}{'ㅤ' * pad}"
+    if row_len == 2:
+        pad = max(2, min(5, (14 - len(clean)) // 2))
+        return f"{'ㅤ' * pad}{clean}{'ㅤ' * pad}"
     return f"ㅤ{clean}ㅤ"
 
 
@@ -104,9 +162,9 @@ async def _fast_text_intro(chat_id: int) -> None:
                         used_draft = False
                         break
                     used_draft = True
-                await asyncio.sleep(0.30)
+                await asyncio.sleep(0.28)
             if used_draft:
-                await asyncio.sleep(0.30)
+                await asyncio.sleep(0.28)
                 return
         except Exception:
             used_draft = False
@@ -135,12 +193,12 @@ async def _fast_text_intro(chat_id: int) -> None:
 
             if msg_id:
                 for chunk in _INTRO_CHUNKS[1:]:
-                    await asyncio.sleep(0.28)
+                    await asyncio.sleep(0.26)
                     await session.post(
                         f"https://api.telegram.org/bot{token}/editMessageText",
                         json={"chat_id": chat_id, "message_id": msg_id, "text": chunk},
                     )
-                await asyncio.sleep(0.30)
+                await asyncio.sleep(0.28)
                 await session.post(
                     f"https://api.telegram.org/bot{token}/deleteMessage",
                     json={"chat_id": chat_id, "message_id": msg_id},
@@ -160,17 +218,17 @@ def _build_start_rows(shift: int) -> list[list[dict]]:
     c2 = _STYLE_CYCLE[(2 + shift) % 3]
 
     return [
-        [{"text": _wide_label("Add Me in your Group", full_row=True), "url": f"https://t.me/{bot_uname}?startgroup=true", "style": c0}],
-        [{"text": _wide_label("Join Today", full_row=True), "url": channel_url, "style": c1}],
+        [{"text": _wide_label("Add Me in your Group", 1), "url": f"https://t.me/{bot_uname}?startgroup=true", "style": c0}],
+        [{"text": _wide_label("Join Today", 1), "url": channel_url, "style": c1}],
         [
-            {"text": _wide_label("Updates"), "url": channel_url, "style": c2},
-            {"text": _wide_label("Support"), "url": support_url, "style": c2},
+            {"text": _wide_label("Updates", 2), "url": channel_url, "style": c2},
+            {"text": _wide_label("Support", 2), "url": support_url, "style": c2},
         ],
         [
-            {"text": _wide_label("Developer"), "url": owner_url, "style": c0},
-            {"text": _wide_label("Website"), "url": "https://github.com/mgbnotfree-creator/MGBMusic", "style": c0},
+            {"text": _wide_label("Developer", 2), "url": owner_url, "style": c0},
+            {"text": _wide_label("Website", 2), "url": "https://github.com/mgbnotfree-creator/MGBMusic", "style": c0},
         ],
-        [{"text": _wide_label("Help & Commands", full_row=True), "url": f"https://t.me/{bot_uname}?start=help", "style": c1}],
+        [{"text": _wide_label("Help & Commands", 1), "url": f"https://t.me/{bot_uname}?start=help", "style": c1}],
     ]
 
 
@@ -184,7 +242,7 @@ def _markup_to_rows(markup, shift: int = 0) -> list[list[dict]]:
     idx = 0
     for row in kb:
         r = []
-        single = len(row) == 1
+        rlen = len(row)
         for btn in row:
             st = _STYLE_CYCLE[(idx + shift) % 3]
             idx += 1
@@ -194,13 +252,27 @@ def _markup_to_rows(markup, shift: int = 0) -> list[list[dict]]:
             if not raw_text or (not url and not cb):
                 continue
             r.append({
-                "text": _wide_label(raw_text, full_row=single),
+                "text": _wide_label(raw_text, rlen),
                 "url": _to_url(url=url, callback_data=cb),
                 "style": st,
             })
         if r:
             rows.append(r)
     return rows
+
+
+def _shift_rows(rows: list[list[dict]], step: int = 1) -> list[list[dict]]:
+    out = []
+    for row in rows:
+        nr = []
+        for b in row:
+            nb = dict(b)
+            cur = nb.get("style", "primary")
+            if cur in _STYLE_CYCLE:
+                nb["style"] = _STYLE_CYCLE[(_STYLE_CYCLE.index(cur) + step) % 3]
+            nr.append(nb)
+        out.append(nr)
+    return out
 
 
 def _rows_to_tg_html(rows: list[list[dict]]) -> str:
@@ -217,6 +289,95 @@ def _rows_to_tg_html(rows: list[list[dict]]) -> str:
     return "".join(out)
 
 
+def _compose_rich_payload(photo_ref: str, body_html: str, rows: list[list[dict]], cover_id: str) -> dict:
+    btn_html = _rows_to_tg_html(rows) if rows else ""
+    rich_body = f"{body_html}<br>{btn_html}" if btn_html else body_html
+    return {
+        "html": f'<img src="tg://photo?id={cover_id}"/><br>{rich_body}',
+        "media": [{"id": cover_id, "media": {"type": "photo", "media": photo_ref}}],
+    }
+
+
+def _extract_photo_file_id(res_data: dict) -> Optional[str]:
+    photos = res_data.get("photo")
+    if isinstance(photos, list) and photos:
+        fid = photos[-1].get("file_id")
+        if fid:
+            return fid
+    return None
+
+
+async def _edit_rich(
+    session: aiohttp.ClientSession,
+    token: str,
+    chat_id: int,
+    message_id: int,
+    rich_message: dict,
+) -> bool:
+    for method in ("editMessageRichMessage", "editRichMessage"):
+        for payload in (
+            {"chat_id": chat_id, "message_id": message_id, "rich_message": rich_message},
+            {"chat_id": chat_id, "message_id": message_id, "rich_message": {"html": rich_message["html"]}},
+        ):
+            try:
+                async with session.post(
+                    f"https://api.telegram.org/bot{token}/{method}",
+                    json=payload,
+                ) as resp:
+                    res = await resp.json(content_type=None)
+                    if res.get("ok"):
+                        return True
+                    desc = str(res.get("description") or "")
+                    if "message is not modified" in desc.lower():
+                        return True
+                    logger.warning(f"[RICH EDIT] {method} failed: {desc}")
+            except Exception as e:
+                logger.warning(f"[RICH EDIT] {method} error: {e}")
+    return False
+
+
+def _start_color_pulse(
+    chat_id: int,
+    message_id: int,
+    photo_ref: str,
+    body_html: str,
+    rows: list[list[dict]],
+    *,
+    cover_id: str,
+    pulses: int = 12,
+    interval: float = 3.5,
+) -> None:
+    if not chat_id or not message_id or not rows:
+        return
+    _stop_pulse(chat_id, message_id)
+    token = _bot_token()
+    if not token:
+        return
+
+    async def _runner():
+        cur_rows = rows
+        timeout = aiohttp.ClientTimeout(total=15, connect=6)
+        try:
+            async with aiohttp.ClientSession(timeout=timeout) as session:
+                for _ in range(pulses):
+                    await asyncio.sleep(interval)
+                    cur_rows = _shift_rows(cur_rows, step=1)
+                    rich_message = _compose_rich_payload(photo_ref, body_html, cur_rows, cover_id)
+                    ok = await _edit_rich(session, token, chat_id, message_id, rich_message)
+                    if not ok:
+                        break
+        except asyncio.CancelledError:
+            pass
+        except Exception:
+            pass
+        finally:
+            _PULSE_TASKS.pop((chat_id, message_id), None)
+
+    try:
+        _PULSE_TASKS[(chat_id, message_id)] = asyncio.get_running_loop().create_task(_runner())
+    except RuntimeError:
+        pass
+
 async def _send_rich_html_only(
     chat_id: int,
     photo_url: str,
@@ -224,19 +385,15 @@ async def _send_rich_html_only(
     rows: list[list[dict]],
     *,
     cover_id: str = "player_cover",
+    track_menu: bool = True,
+    pulses: int = 12,
+    interval: float = 3.5,
 ) -> Optional[dict]:
-    """Send photo + compact HTML text + wide colored <tg-button type="url"> in ONE call."""
     token = _bot_token()
     if not token:
         return None
 
-    btn_html = _rows_to_tg_html(rows) if rows else ""
-    rich_body = f"{body_html}<br>{btn_html}" if btn_html else body_html
-    rich_message = {
-        "html": f'<img src="tg://photo?id={cover_id}"/><br>{rich_body}',
-        "media": [{"id": cover_id, "media": {"type": "photo", "media": photo_url}}],
-    }
-
+    rich_message = _compose_rich_payload(photo_url, body_html, rows, cover_id)
     timeout = aiohttp.ClientTimeout(total=20, connect=8)
     try:
         async with aiohttp.ClientSession(timeout=timeout) as session:
@@ -246,26 +403,50 @@ async def _send_rich_html_only(
             ) as resp:
                 result = await resp.json(content_type=None)
                 if result.get("ok") and isinstance(result.get("result"), dict):
-                    return result["result"]
+                    res_data = result["result"]
+                    msg_id = res_data.get("message_id")
+                    if msg_id:
+                        if track_menu:
+                            _LAST_MENU_MSG[chat_id] = msg_id
+                        photo_ref = _extract_photo_file_id(res_data) or photo_url
+                        if rows:
+                            _start_color_pulse(
+                                chat_id,
+                                msg_id,
+                                photo_ref,
+                                body_html,
+                                rows,
+                                cover_id=cover_id,
+                                pulses=pulses,
+                                interval=interval,
+                            )
+                    return res_data
                 logger.warning(f"sendRichMessage failed: {result.get('description')}")
     except Exception as e:
         logger.warning(f"sendRichMessage error: {e}")
 
     return None
 
+
 # ----------------------------------------------------------
-# 📝 COMPACT HTML TEXT BUILDERS (NO EXTRA GAP) 📝
+# 📝 COMPACT HTML BUILDERS (MIDDLE CENTERED HEY QUOTE) 📝
 # ----------------------------------------------------------
 def _build_start_html(user, private: bool) -> str:
     bot_title = html.escape(app.name or "MGB_KINGS_MUSIC")
     if private and user:
         uname = html.escape(user.first_name or "User")
+        username = getattr(user, "username", None)
+        user_display = (
+            f'<a href="https://t.me/{html.escape(username, quote=True)}"><i>{uname}</i></a>'
+            if username
+            else f"<i>{uname}</i>"
+        )
         return (
             f"<b>Welcome To <i>{bot_title}</i>!!</b>"
             f"<blockquote><b><i>˹ ᴍɢʙ ꭙ ᴋɪɴɢs ˼</i> • ᴍᴜsɪᴄ</b><br>"
             f"⚡ ᴀ ɴᴇᴡ sᴏᴜɴᴅ ᴇxᴘᴇʀɪᴇɴᴄᴇ<br>"
             f"ʙᴏʀɴ ᴛᴏ ᴘʟᴀʏ ᴍᴜsɪᴄ</blockquote>"
-            f"<blockquote>🎧 <b>ʜᴇʏ, {uname}</b></blockquote>"
+            f'<p align="center"><q>❝ 🎧 <b>ʜᴇʏ, {user_display}</b> ❞</q></p>'
             f"<blockquote><b>Enjoy Premium and unlimited Listening experience with <i>{bot_title}</i> ✦</b></blockquote>"
         )
     return (
@@ -286,83 +467,117 @@ def _build_help_html() -> str:
     )
 
 
+def _lookup_help_category_text(lang_dict, category: str) -> str:
+    raw = None
+    for key in (category, category.lower()):
+        try:
+            raw = buttons.help_text(lang_dict, key)
+        except Exception:
+            raw = None
+        if raw:
+            break
+    if not raw and isinstance(lang_dict, dict):
+        for k in (f"help_{category}", f"help_{category.lower()}", category, category.lower()):
+            if lang_dict.get(k):
+                raw = lang_dict[k]
+                break
+    return str(raw or "Help content not found for this category.")
+
+
+def _fallback_back_rows(shift: int) -> list[list[dict]]:
+    bot_uname = _bot_username()
+    c0 = _STYLE_CYCLE[(0 + shift) % 3]
+    c1 = _STYLE_CYCLE[(1 + shift) % 3]
+    return [[
+        {"text": _wide_label("⬅️ Back", 2), "url": f"https://t.me/{bot_uname}?start=help", "style": c0},
+        {"text": _wide_label("✖️ Exit", 2), "url": f"https://t.me/{bot_uname}?start=cb_close", "style": c1},
+    ]]
+
+
+async def _dispatch_menu_action(chat_id: int, user, lang_dict, data: str, private: bool) -> None:
+    data = str(data or "").strip()
+    low = data.lower()
+    shift = next(_COLOR_SHIFT)
+
+    await _delete_last_menu(chat_id)
+
+    # 1) Exit / Close button
+    if low in ("close", "help_close", "exit", "help_exit", "delete", "help_delete", "cancel"):
+        return
+
+    # 2) Home / Start button
+    if low in ("start", "home", "back_start", "help_home"):
+        body_html = _build_start_html(user, private)
+        rows = _build_start_rows(shift)
+        pic = get_random_start_img()
+        await _send_rich_html_only(chat_id, pic, body_html, rows, cover_id="player_cover")
+        return
+
+    category = data[5:] if low.startswith("help_") else data
+    cat_low = category.lower()
+
+    # 3) Pagination (help_page_0, help_page_1, ...)
+    page_match = re.match(r"^(?:page|p)_(\d+)$", cat_low)
+    if page_match:
+        page = int(page_match.group(1))
+        help_html = _build_help_html()
+        try:
+            mk = buttons.help_markup(lang_dict, back=False, chat_id=chat_id, page=page)
+        except TypeError:
+            mk = buttons.help_markup(lang_dict)
+        rows = _markup_to_rows(mk, shift)
+        pic = get_random_start_img()
+        await _send_rich_html_only(chat_id, pic, help_html, rows, cover_id="help_cover")
+        return
+
+    # 4) Help main / back to help home
+    if low in ("help", "help_main", "help_man", "help_back", "back") or cat_low in ("main", "man", "back"):
+        help_html = _build_help_html()
+        try:
+            mk = buttons.help_markup(lang_dict, back=False, chat_id=chat_id, page=0)
+        except TypeError:
+            mk = buttons.help_markup(lang_dict)
+        rows = _markup_to_rows(mk, shift)
+        pic = get_random_start_img()
+        await _send_rich_html_only(chat_id, pic, help_html, rows, cover_id="help_cover")
+        return
+
+    # 5) Specific Help Category (Admin, Auth, G-Cast, Loop, etc.)
+    raw_text = _lookup_help_category_text(lang_dict, category)
+    safe_raw = raw_text.replace("\n", "<br>")
+    help_html = (
+        f"<blockquote><b>「 ˹ ᴍɢʙ ꭙ ᴋɪɴɢs ˼ 」</b><br>"
+        f"/{html.escape(category)}</blockquote>{safe_raw}"
+    )
+    try:
+        mk = buttons.help_markup(lang_dict, back=True, chat_id=chat_id)
+    except TypeError:
+        mk = buttons.help_markup(lang_dict, back=True)
+    rows = _markup_to_rows(mk, shift) or _fallback_back_rows(shift)
+    pic = get_random_start_img()
+    await _send_rich_html_only(chat_id, pic, help_html, rows, cover_id="help_cover")
+
+
 # ----------------------------------------------------------
 # 🚀 CALLBACK OVERRIDES (START & HELP WITH RICH HTML BUTTONS) 🚀
 # ----------------------------------------------------------
-@app.on_callback_query(filters.regex(r"^start$") & ~app.bl_users, group=-1)
+@app.on_callback_query(filters.regex(r"^(start|close|help|help_.*)$") & ~app.bl_users, group=-1)
 @lang.language()
-async def rich_start_cb(_, query: types.CallbackQuery):
-    await query.answer()
-    chat_id = query.message.chat.id
-    private = query.message.chat.type == enums.ChatType.PRIVATE
-    body_html = _build_start_html(query.from_user, private)
-    rows = _build_start_rows(next(_COLOR_SHIFT))
-    pic = get_random_start_img()
-
-    try:
-        await query.message.delete()
-    except Exception:
-        pass
-
-    await _send_rich_html_only(chat_id, pic, body_html, rows, cover_id="player_cover")
-    raise StopPropagation
-
-
-@app.on_callback_query(filters.regex(r"^help$|^help_") & ~app.bl_users, group=-1)
-@lang.language()
-async def rich_help_categories_cb(_, query: types.CallbackQuery):
+async def rich_menu_cb(_, query: types.CallbackQuery):
     data = query.data
-    category = data.replace("help_", "") if data.startswith("help_") else "main"
-
-    if category == "langs":
+    if data == "help_langs":
         return
 
     await query.answer()
     chat_id = query.message.chat.id
-    shift = next(_COLOR_SHIFT)
-
-    if category.startswith("page_"):
-        try:
-            page = int(category.split("_", 1)[1])
-        except ValueError:
-            page = 0
-        help_html = _build_help_html()
-        try:
-            mk = buttons.help_markup(query.lang, back=False, chat_id=chat_id, page=page)
-        except TypeError:
-            mk = buttons.help_markup(query.lang)
-        rows = _markup_to_rows(mk, shift)
-    elif category in ("main", "man") or data == "help":
-        help_html = _build_help_html()
-        try:
-            mk = buttons.help_markup(query.lang, back=False, chat_id=chat_id)
-        except TypeError:
-            mk = buttons.help_markup(query.lang)
-        rows = _markup_to_rows(mk, shift)
-    else:
-        raw_text = (
-            buttons.help_text(query.lang, category)
-            or query.lang.get(f"help_{category}")
-            or "Help content not found."
-        )
-        safe_raw = str(raw_text).replace("\n", "<br>")
-        help_html = (
-            f"<blockquote><b>「 ˹ ᴍɢʙ ꭙ ᴋɪɴɢs ˼ 」</b><br>"
-            f"/{html.escape(category)}</blockquote><br>{safe_raw}"
-        )
-        try:
-            mk = buttons.help_markup(query.lang, back=True, chat_id=chat_id)
-        except TypeError:
-            mk = buttons.help_markup(query.lang, back=True)
-        rows = _markup_to_rows(mk, shift)
-
+    _stop_pulse(chat_id, query.message.id)
     try:
         await query.message.delete()
     except Exception:
         pass
 
-    pic = get_random_start_img()
-    await _send_rich_html_only(chat_id, pic, help_html, rows, cover_id="help_cover")
+    private = query.message.chat.type == enums.ChatType.PRIVATE
+    await _dispatch_menu_action(chat_id, query.from_user, query.lang, data, private)
     raise StopPropagation
 
 
@@ -376,17 +591,8 @@ async def _help(_, m: types.Message):
         await m.delete()
     except Exception:
         pass
-
-    help_html = _build_help_html()
-    shift = next(_COLOR_SHIFT)
-    try:
-        mk = buttons.help_markup(m.lang, back=False, chat_id=m.chat.id)
-    except TypeError:
-        mk = buttons.help_markup(m.lang)
-    rows = _markup_to_rows(mk, shift)
-    pic = get_random_start_img()
-
-    await _send_rich_html_only(m.chat.id, pic, help_html, rows, cover_id="help_cover")
+    private = m.chat.type == enums.ChatType.PRIVATE
+    await _dispatch_menu_action(m.chat.id, m.from_user, m.lang, "help", private)
 
 
 @app.on_message(filters.command(["start"]))
@@ -402,13 +608,25 @@ async def start(_, message: types.Message):
         return
     if message.from_user.id in app.bl_users and message.from_user.id not in db.notified:
         return await message.reply_text(message.lang["bl_user_notify"])
-    if len(message.command) > 1 and message.command[1] == "help":
-        return await _help(_, message)
 
     private = message.chat.type == enums.ChatType.PRIVATE
+
+    # Handle deep-link clicks from HTML <tg-button type="url"> buttons
+    if len(message.command) > 1:
+        decoded = _decode_cb(message.command[1])
+        if decoded:
+            try:
+                await message.delete()
+            except Exception:
+                pass
+            return await _dispatch_menu_action(
+                message.chat.id, message.from_user, message.lang, decoded, private
+            )
+
     if private:
         await _fast_text_intro(message.chat.id)
 
+    await _delete_last_menu(message.chat.id)
     body_html = _build_start_html(message.from_user, private)
     rows = _build_start_rows(next(_COLOR_SHIFT))
     pic = get_random_start_img()
@@ -470,4 +688,4 @@ async def _new_member(_, message: types.Message):
             if await db.is_chat(message.chat.id):
                 return
             await db.add_chat(message.chat.id)
-        
+    
